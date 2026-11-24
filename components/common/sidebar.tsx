@@ -1,12 +1,13 @@
 "use client"
+import { useState } from "react";
 import {
     Book,
     ChartSquare,
+    CloseCircle,
     Element4,
     Like,
     People,
     Profile2User,
-    ShieldSecurity,
     Sms,
 } from "iconsax-reactjs";
 
@@ -26,8 +27,10 @@ export default function Sidebar({ admin }: SidebarProps) {
 
     const pathname = usePathname();
     const { push } = useRouter();
+    const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
     const handleLogout = () => {
+        setIsLogoutModalOpen(false);
         clearSession();
         push("/");
     };
@@ -39,12 +42,12 @@ export default function Sidebar({ admin }: SidebarProps) {
             icon: Element4,
             disable: false
         },
-        // {
-        //     name: "Question Library",
-        //     link: "/dashboard/question",
-        //     icon: Element4,
-        //     disable: false
-        // },
+        {
+            name: "Question Library",
+            link: "/dashboard/question",
+            icon: Element4,
+            disable: false
+        },
         {
             name: "Students",
             link: "/dashboard/student",
@@ -82,18 +85,18 @@ export default function Sidebar({ admin }: SidebarProps) {
             disable: false
         },
 
-        {
-            name: "Terms",
-            link: "/dashboard/terms",
-            icon: Book,
-            disable: true
-        },
-        {
-            name: "Privacy Policy",
-            link: "/dashboard/policy",
-            icon: ShieldSecurity,
-            disable: true
-        },
+        // {
+        //     name: "Terms",
+        //     link: "/dashboard/terms",
+        //     icon: Book,
+        //     disable: true
+        // },
+        // {
+        //     name: "Privacy Policy",
+        //     link: "/dashboard/policy",
+        //     icon: ShieldSecurity,
+        //     disable: true
+        // },
     ];
 
     const adminName = admin?.name || "Admin";
@@ -157,14 +160,75 @@ export default function Sidebar({ admin }: SidebarProps) {
                         </div>
                     </div>
                     <button
-                        onClick={handleLogout}
+                        type="button"
+                        onClick={() => setIsLogoutModalOpen(true)}
                         title="Log out"
+                        aria-label="Log out"
                         className="text-white/70 hover:text-white transition p-1.5 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
                     >
                         <LogOut size={18} />
                     </button>
                 </div>
             </div>
+
+            {/* Logout Confirmation Modal */}
+            {isLogoutModalOpen && (
+                <>
+                    <div
+                        className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
+                        onClick={() => setIsLogoutModalOpen(false)}
+                    />
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                        <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
+                            <div className="w-full flex items-start justify-between">
+                                <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center">
+                                    <LogOut size={22} />
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsLogoutModalOpen(false)}
+                                    aria-label="Close modal"
+                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors cursor-pointer"
+                                >
+                                    <CloseCircle size={18} />
+                                </button>
+                            </div>
+
+                            <div className="flex flex-col gap-1.5">
+                                <CustomText
+                                    type="headline-sm"
+                                    className="font-bold text-neutral-500 text-xl"
+                                >
+                                    Log Out
+                                </CustomText>
+                                <CustomText
+                                    type="body-sm"
+                                    className="text-neutral-400 text-sm leading-relaxed"
+                                >
+                                    Are you sure you want to log out of your admin account? You will need to sign in again to access the dashboard.
+                                </CustomText>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsLogoutModalOpen(false)}
+                                    className="px-5 py-2.5 rounded-xl border border-neutral-200 text-neutral-500 text-sm font-medium hover:bg-neutral-50 transition-colors cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleLogout}
+                                    className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+                                >
+                                    Log Out
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 }

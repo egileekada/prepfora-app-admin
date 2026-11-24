@@ -22,6 +22,14 @@ export const URLS = {
     AFFILIATE_INVITE: "/affiliate/admin/invite",
     AFFILIATE_BY_ID: (id: string) => `/affiliate/${id}`,
     AFFILIATE_DETAILS: (id: string) => `/affiliate/details/${id}`,
+
+    // Users / Students
+    USERS_ALL: "/users/all",
+    USER_BY_ID: (id: string) => `/users/${id}`,
+
+    // Questions
+    QUESTIONS_CUSTOM: "/questions/custom",
+    QUESTIONS_CUSTOM_BY_ID: (id: string | number) => `/questions/custom/${id}`,
 };
 
 

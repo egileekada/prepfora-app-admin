@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Image from "next/image";
+import { useEffect, useMemo, useState } from "react";
+import moment from "moment";
 import {
     SearchNormal1,
     ArrowDown2,
@@ -14,141 +14,72 @@ import {
 import { CustomText } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { useAnalyticsDashboard } from "@/hooks/useAnalytics";
+import { useGetStudentById, useGetStudents } from "@/hooks/useStudents";
+import { Examination, StudentListItem } from "@/types/student";
 
-interface Student {
-    id: string;
-    name: string;
-    username: string;
-    email: string;
-    phone: string;
-    exams: string;
-    examTypes: string[];
-    goals: { exam: string; goal: string }[];
-    preppoints: string;
-    lastActive: string;
-    plan: string;
-    isPaid: boolean;
-    lastLogin: string;
-    avatar: string;
+const DEFAULT_PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+
+function getFullName(student: Pick<StudentListItem, "first_name" | "last_name" | "email">): string {
+    const full = [student.first_name, student.last_name].filter(Boolean).join(" ").trim();
+    return full || student.email;
 }
 
+function getInitials(student: Pick<StudentListItem, "first_name" | "last_name" | "email">): string {
+    const parts = [student.first_name, student.last_name].filter(Boolean) as string[];
+    if (parts.length >= 2) {
+        return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    if (parts.length === 1 && parts[0].length > 0) {
+        return parts[0].slice(0, 2).toUpperCase();
+    }
+    return student.email.slice(0, 2).toUpperCase();
+}
 
-const mockStudents: Student[] = [
-    {
-        id: "1",
-        name: "Jane Doe",
-        username: "@jane123",
-        email: "janedoe@gmail.com",
-        phone: "+2348066641977",
-        exams: "JAMB +1 more",
-        examTypes: ["WAEC", "JAMB"],
-        goals: [
-            { exam: "WAEC", goal: "Get at least 5 A's" },
-            { exam: "JAMB", goal: "Score 350+" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Free Plan",
-        isPaid: false,
-        lastLogin: "2 days ago",
-        avatar: "/images/landing/hero1.png",
-    },
-    {
-        id: "2",
-        name: "John Doe",
-        username: "@johndoe",
-        email: "johndoe@gmail.com",
-        phone: "+2348012345678",
-        exams: "WAEC +2 more",
-        examTypes: ["WAEC", "NECO", "JAMB"],
-        goals: [
-            { exam: "WAEC", goal: "Get at least 6 A's" },
-            { exam: "JAMB", goal: "Score 320+" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Paid User",
-        isPaid: true,
-        lastLogin: "1 day ago",
-        avatar: "/images/landing/hero2.png",
-    },
-    {
-        id: "3",
-        name: "John Doe",
-        username: "@johndoe2",
-        email: "johndoe@gmail.com",
-        phone: "+2348098765432",
-        exams: "WAEC +2 more",
-        examTypes: ["WAEC", "JAMB"],
-        goals: [
-            { exam: "WAEC", goal: "Pass all papers" },
-            { exam: "JAMB", goal: "Score 300+" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Free Plan",
-        isPaid: false,
-        lastLogin: "3 days ago",
-        avatar: "/images/landing/hero3.png",
-    },
-    {
-        id: "4",
-        name: "John Doe",
-        username: "@johndoe3",
-        email: "johndoe@gmail.com",
-        phone: "+2348055512345",
-        exams: "WAEC +2 more",
-        examTypes: ["WAEC", "JAMB"],
-        goals: [
-            { exam: "WAEC", goal: "Get at least 5 A's" },
-            { exam: "JAMB", goal: "Score 350+" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Paid User",
-        isPaid: true,
-        lastLogin: "5 hours ago",
-        avatar: "/images/landing/hero1.png",
-    },
-    {
-        id: "5",
-        name: "John Doe",
-        username: "@johndoe4",
-        email: "johndoe@gmail.com",
-        phone: "+2348077798765",
-        exams: "WAEC +2 more",
-        examTypes: ["WAEC", "NECO"],
-        goals: [
-            { exam: "WAEC", goal: "Get distinction in Math" },
-            { exam: "NECO", goal: "Score 9 Credits" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Free Plan",
-        isPaid: false,
-        lastLogin: "2 days ago",
-        avatar: "/images/landing/hero2.png",
-    },
-    {
-        id: "6",
-        name: "James Doe",
-        username: "@jamesdoe",
-        email: "jamesdoe@gmail.com",
-        phone: "+2348033344455",
-        exams: "JAMB +2 more",
-        examTypes: ["JAMB", "WAEC", "NECO"],
-        goals: [
-            { exam: "JAMB", goal: "Score 340+" },
-            { exam: "WAEC", goal: "Get at least 7 A's" },
-        ],
-        preppoints: "4000",
-        lastActive: "2hr ago",
-        plan: "Paid User",
-        isPaid: true,
-        lastLogin: "4 hours ago",
-        avatar: "/images/landing/hero3.png",
-    },
-];
+function formatExaminations(exams: Examination[] | null | undefined): string {
+    if (!exams || exams.length === 0) return "—";
+    const first = exams[0].toUpperCase();
+    if (exams.length === 1) return first;
+    return `${first} +${exams.length - 1} more`;
+}
+
+function formatRelativeTime(dateStr: string | null | undefined): string {
+    if (!dateStr) return "—";
+    const parsed = moment(dateStr);
+    return parsed.isValid() ? parsed.fromNow() : "—";
+}
+
+function formatDate(dateStr: string | null | undefined): string {
+    if (!dateStr) return "—";
+    const parsed = moment(dateStr);
+    return parsed.isValid() ? parsed.format("MMM Do, YYYY") : dateStr;
+}
+
+function getPaginationRange(currentPage: number, totalPages: number): (number | "ellipsis")[] {
+    if (totalPages <= 5) {
+        return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+
+    const pages: (number | "ellipsis")[] = [1];
+
+    if (currentPage > 3) {
+        pages.push("ellipsis");
+    }
+
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+
+    for (let i = start; i <= end; i++) {
+        pages.push(i);
+    }
+
+    if (currentPage < totalPages - 2) {
+        pages.push("ellipsis");
+    }
+
+    pages.push(totalPages);
+    return pages;
+}
 
 function RosetteBadgeIcon({ muted = false }: { muted?: boolean }) {
     return (
@@ -174,63 +105,90 @@ function RosetteBadgeIcon({ muted = false }: { muted?: boolean }) {
 }
 
 export default function StudentPage() {
-    const { data: analytics } = useAnalyticsDashboard();
-
-    const summaryCards = useMemo(() => [
-        {
-            title: "Total Students",
-            number: analytics ? analytics.total_students.toLocaleString() : "45,200",
-        },
-        {
-            title: "Active Students",
-            number: analytics ? analytics.active_students.daily_active.toLocaleString() : "12,850",
-        },
-        {
-            title: "New (Last 30 Days)",
-            number: analytics ? analytics.new_signups.this_month.toLocaleString() : "245",
-        },
-    ], [analytics]);
-
-    const [students, setStudents] = useState<Student[]>(mockStudents);
     const [searchQuery, setSearchQuery] = useState("");
-    const [selectedExam, setSelectedExam] = useState("All Exams");
-    const [selectedPlan, setSelectedPlan] = useState("Paid Users");
-    const [isExamDropdownOpen, setIsExamDropdownOpen] = useState(false);
-    const [isPlanDropdownOpen, setIsPlanDropdownOpen] = useState(false);
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+    const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+    const [isLimitDropdownOpen, setIsLimitDropdownOpen] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
-    const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+    const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(searchQuery);
+            setCurrentPage(1);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
 
-    const examOptions = ["All Exams", "JAMB", "WAEC", "NECO"];
-    const planOptions = ["All Users", "Paid Users", "Free Plan"];
+    const { data: analytics } = useAnalyticsDashboard();
+    const {
+        data: studentsResponse,
+        isLoading: isLoadingStudents,
+        isFetching: isFetchingStudents,
+        isError: isStudentsError,
+        refetch: refetchStudents,
+    } = useGetStudents({
+        page: currentPage,
+        limit: pageSize,
+        search: debouncedSearch,
+    });
+
+    const {
+        data: studentDetail,
+        isLoading: isLoadingDetail,
+        isError: isDetailError,
+        refetch: refetchDetail,
+    } = useGetStudentById(selectedStudentId);
+
+    const students = useMemo(() => studentsResponse?.users ?? [], [studentsResponse]);
+    const pagination = studentsResponse?.pagination;
+    const totalStudentsCount = pagination?.total ?? 0;
+    const perPage = pagination?.per_page ?? pageSize;
+    const totalPages = Math.max(1, Math.ceil(totalStudentsCount / perPage));
+
+    const summaryCards = useMemo(
+        () => [
+            {
+                title: "Total Students",
+                number:
+                    analytics?.total_students !== undefined
+                        ? analytics.total_students.toLocaleString()
+                        : pagination?.total !== undefined
+                            ? pagination.total.toLocaleString()
+                            : "—",
+            },
+            {
+                title: "Active Students",
+                number:
+                    analytics?.active_students?.daily_active !== undefined
+                        ? analytics.active_students.daily_active.toLocaleString()
+                        : "—",
+            },
+            {
+                title: "New (Last 30 Days)",
+                number:
+                    analytics?.new_signups?.this_month !== undefined
+                        ? analytics.new_signups.this_month.toLocaleString()
+                        : "—",
+            },
+        ],
+        [analytics, pagination]
+    );
+
+    const paginationRange = useMemo(
+        () => getPaginationRange(currentPage, totalPages),
+        [currentPage, totalPages]
+    );
+
+    const rangeStart = totalStudentsCount === 0 ? 0 : (currentPage - 1) * perPage + 1;
+    const rangeEnd = Math.min(currentPage * perPage, totalStudentsCount);
 
     const handleClearFilters = () => {
         setSearchQuery("");
-        setSelectedExam("All Exams");
-        setSelectedPlan("All Users");
+        setDebouncedSearch("");
+        setPageSize(DEFAULT_PAGE_SIZE);
+        setCurrentPage(1);
     };
-
-    const handleRemoveUser = (id: string) => {
-        setStudents((prev) => prev.filter((s) => s.id !== id));
-        setSelectedStudent(null);
-    };
-
-    const filteredStudents = students.filter((student) => {
-        const matchesSearch =
-            student.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            student.email.toLowerCase().includes(searchQuery.toLowerCase());
-
-        const matchesExam =
-            selectedExam === "All Exams" ||
-            student.exams.toLowerCase().includes(selectedExam.toLowerCase());
-
-        const matchesPlan =
-            selectedPlan === "All Users" ||
-            (selectedPlan === "Paid Users" && student.isPaid) ||
-            (selectedPlan === "Free Plan" && !student.isPaid);
-
-        return matchesSearch && matchesExam && matchesPlan;
-    });
 
     return (
         <section className="w-full flex flex-col gap-8 pb-12">
@@ -267,12 +225,17 @@ export default function StudentPage() {
 
             {/* Students Section */}
             <div className="w-full flex flex-col gap-4">
-                <CustomText
-                    type="title-lg"
-                    className="font-semibold text-neutral-500 text-xl lg:text-[22px]"
-                >
-                    Students
-                </CustomText>
+                <div className="flex items-center justify-between gap-2">
+                    <CustomText
+                        type="title-lg"
+                        className="font-semibold text-neutral-500 text-xl lg:text-[22px]"
+                    >
+                        Students
+                    </CustomText>
+                    {isFetchingStudents && !isLoadingStudents && (
+                        <span className="text-xs text-neutral-350">Updating...</span>
+                    )}
+                </div>
 
                 {/* Filter and Search Bar */}
                 <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
@@ -283,58 +246,56 @@ export default function StudentPage() {
                         </span>
                         <input
                             type="text"
-                            placeholder="Search"
+                            placeholder="Search by name or email"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className="w-full bg-white border border-neutral-300 rounded-xl pl-10 pr-4 py-2.5 text-sm text-neutral-500 placeholder:text-neutral-300 focus:outline-none focus:border-primary-300 transition-colors"
                         />
                     </div>
 
-                    {/* Filter Dropdowns & Clear Button */}
+                    {/* Rows Per Page & Clear Action */}
                     <div className="flex flex-wrap items-center gap-3">
                         <CustomText type="body-sm" className="text-neutral-400 text-sm font-normal">
-                            Filter by:
+                            Per page:
                         </CustomText>
 
-                        {/* Exam Filter Dropdown */}
+                        {/* Limit Dropdown (maps directly to /users/all `limit` param) */}
                         <div className="relative">
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setIsExamDropdownOpen(!isExamDropdownOpen);
-                                    setIsPlanDropdownOpen(false);
-                                }}
+                                onClick={() => setIsLimitDropdownOpen(!isLimitDropdownOpen)}
                                 className="flex items-center gap-3 border border-neutral-300 rounded-xl px-3.5 py-2 text-neutral-500 bg-white hover:border-neutral-400 transition-colors cursor-pointer text-sm"
                             >
-                                <span className="font-medium text-xs sm:text-sm">{selectedExam}</span>
+                                <span className="font-medium text-xs sm:text-sm">{pageSize}</span>
                                 <span className="w-5 h-5 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
                                     <ArrowDown2 size={10} className="text-neutral-500" />
                                 </span>
                             </button>
 
-                            {isExamDropdownOpen && (
+                            {isLimitDropdownOpen && (
                                 <>
                                     <div
                                         className="fixed inset-0 z-20"
-                                        onClick={() => setIsExamDropdownOpen(false)}
+                                        onClick={() => setIsLimitDropdownOpen(false)}
                                     />
-                                    <div className="absolute left-0 mt-2 w-36 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
-                                        {examOptions.map((opt) => (
+                                    <div className="absolute right-0 mt-2 w-28 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
+                                        {PAGE_SIZE_OPTIONS.map((opt) => (
                                             <button
                                                 key={opt}
                                                 type="button"
                                                 onClick={() => {
-                                                    setSelectedExam(opt);
-                                                    setIsExamDropdownOpen(false);
+                                                    setPageSize(opt);
+                                                    setCurrentPage(1);
+                                                    setIsLimitDropdownOpen(false);
                                                 }}
                                                 className={cn(
                                                     "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
-                                                    selectedExam === opt
+                                                    pageSize === opt
                                                         ? "text-primary-300 font-semibold"
                                                         : "text-neutral-500"
                                                 )}
                                             >
-                                                {opt}
+                                                {opt} rows
                                             </button>
                                         ))}
                                     </div>
@@ -342,60 +303,16 @@ export default function StudentPage() {
                             )}
                         </div>
 
-                        {/* Plan Filter Dropdown */}
-                        <div className="relative">
+                        {/* Clear Search / Reset Action */}
+                        {(searchQuery || pageSize !== DEFAULT_PAGE_SIZE) && (
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setIsPlanDropdownOpen(!isPlanDropdownOpen);
-                                    setIsExamDropdownOpen(false);
-                                }}
-                                className="flex items-center gap-3 border border-neutral-300 rounded-xl px-3.5 py-2 text-neutral-500 bg-white hover:border-neutral-400 transition-colors cursor-pointer text-sm"
+                                onClick={handleClearFilters}
+                                className="text-primary-300 font-semibold text-xs sm:text-sm hover:underline cursor-pointer ml-1"
                             >
-                                <span className="font-medium text-xs sm:text-sm">{selectedPlan}</span>
-                                <span className="w-5 h-5 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
-                                    <ArrowDown2 size={10} className="text-neutral-500" />
-                                </span>
+                                Clear Filters
                             </button>
-
-                            {isPlanDropdownOpen && (
-                                <>
-                                    <div
-                                        className="fixed inset-0 z-20"
-                                        onClick={() => setIsPlanDropdownOpen(false)}
-                                    />
-                                    <div className="absolute left-0 mt-2 w-36 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
-                                        {planOptions.map((opt) => (
-                                            <button
-                                                key={opt}
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelectedPlan(opt);
-                                                    setIsPlanDropdownOpen(false);
-                                                }}
-                                                className={cn(
-                                                    "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
-                                                    selectedPlan === opt
-                                                        ? "text-primary-300 font-semibold"
-                                                        : "text-neutral-500"
-                                                )}
-                                            >
-                                                {opt}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </>
-                            )}
-                        </div>
-
-                        {/* Clear Filters Action */}
-                        <button
-                            type="button"
-                            onClick={handleClearFilters}
-                            className="text-primary-300 font-semibold text-xs sm:text-sm hover:underline cursor-pointer ml-1"
-                        >
-                            Clear Filters
-                        </button>
+                        )}
                     </div>
                 </div>
 
@@ -426,11 +343,39 @@ export default function StudentPage() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-neutral-100/60">
-                                {filteredStudents.length > 0 ? (
-                                    filteredStudents.map((row) => (
+                                {isLoadingStudents ? (
+                                    Array.from({ length: 6 }).map((_, idx) => (
+                                        <tr key={idx} className="h-16">
+                                            {Array.from({ length: 6 }).map((__, colIdx) => (
+                                                <td key={colIdx} className="px-6 py-4">
+                                                    <div className="h-4 bg-neutral-100 rounded animate-pulse w-24" />
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))
+                                ) : isStudentsError ? (
+                                    <tr>
+                                        <td
+                                            colSpan={6}
+                                            className="px-6 py-12 text-center text-neutral-400 text-sm"
+                                        >
+                                            <div className="flex flex-col items-center gap-3">
+                                                <span>Failed to load students.</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => refetchStudents()}
+                                                    className="px-4 py-1.5 rounded-lg bg-primary-300 text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                                                >
+                                                    Retry
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ) : students.length > 0 ? (
+                                    students.map((row) => (
                                         <tr
                                             key={row.id}
-                                            onClick={() => setSelectedStudent(row)}
+                                            onClick={() => setSelectedStudentId(row.id)}
                                             className="h-16 hover:bg-neutral-50/70 transition-colors cursor-pointer"
                                         >
                                             <td className="px-6 py-4 whitespace-nowrap">
@@ -438,7 +383,7 @@ export default function StudentPage() {
                                                     type="body-sm"
                                                     className="font-bold text-neutral-500 text-sm"
                                                 >
-                                                    {row.name}
+                                                    {getFullName(row)}
                                                 </CustomText>
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap">
@@ -454,7 +399,7 @@ export default function StudentPage() {
                                                     type="body-sm"
                                                     className="text-neutral-450 text-sm font-normal"
                                                 >
-                                                    {row.exams}
+                                                    {formatExaminations(row.examinations)}
                                                 </CustomText>
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap">
@@ -462,7 +407,7 @@ export default function StudentPage() {
                                                     type="body-sm"
                                                     className="text-neutral-450 text-sm font-normal"
                                                 >
-                                                    {row.preppoints}
+                                                    {(row.prep_points ?? 0).toLocaleString()}
                                                 </CustomText>
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap">
@@ -470,18 +415,19 @@ export default function StudentPage() {
                                                     type="body-sm"
                                                     className="text-neutral-450 text-sm font-normal"
                                                 >
-                                                    {row.lastActive}
+                                                    {formatRelativeTime(row.updated_at || row.created_at)}
                                                 </CustomText>
                                             </td>
                                             <td
                                                 className="px-6 py-4 whitespace-nowrap text-center"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    setSelectedStudent(row);
+                                                    setSelectedStudentId(row.id);
                                                 }}
                                             >
                                                 <button
                                                     type="button"
+                                                    aria-label={`View details for ${getFullName(row)}`}
                                                     className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
                                                 >
                                                     <More size={16} />
@@ -505,67 +451,70 @@ export default function StudentPage() {
                 </div>
 
                 {/* Pagination Controls */}
-                <div className="w-full flex items-center justify-end gap-2 pt-2">
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
-                        className="w-6 h-6 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 cursor-pointer"
-                    >
-                        <ArrowLeft2 size={12} />
-                    </button>
+                <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+                    <CustomText type="body-sm" className="text-neutral-350 text-xs">
+                        {totalStudentsCount > 0
+                            ? `Showing ${rangeStart}–${rangeEnd} of ${totalStudentsCount.toLocaleString()} students`
+                            : "Showing 0 students"}
+                    </CustomText>
 
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage(1)}
-                        className="w-6 h-6 rounded-md bg-primary-300 text-white flex items-center justify-center text-xs font-semibold"
-                    >
-                        1
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                            disabled={currentPage <= 1 || isLoadingStudents}
+                            aria-label="Previous page"
+                            className="w-7 h-7 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                            <ArrowLeft2 size={12} />
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage(2)}
-                        className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                    >
-                        2
-                    </button>
+                        {paginationRange.map((item, idx) =>
+                            item === "ellipsis" ? (
+                                <span
+                                    key={`ellipsis-${idx}`}
+                                    className="text-neutral-300 text-xs px-1"
+                                >
+                                    ...
+                                </span>
+                            ) : (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    onClick={() => setCurrentPage(item)}
+                                    disabled={isLoadingStudents}
+                                    className={cn(
+                                        "min-w-7 h-7 px-1.5 rounded-md flex items-center justify-center text-xs transition-colors cursor-pointer",
+                                        currentPage === item
+                                            ? "bg-primary-300 text-white font-semibold"
+                                            : "text-neutral-400 hover:text-neutral-500 font-medium"
+                                    )}
+                                >
+                                    {item}
+                                </button>
+                            )
+                        )}
 
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage(3)}
-                        className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                    >
-                        3
-                    </button>
-
-                    <span className="text-neutral-300 text-xs px-1">...</span>
-
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage(112)}
-                        className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                    >
-                        112
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage((p) => p + 1)}
-                        className="w-6 h-6 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
-                    >
-                        <ArrowRight2 size={12} />
-                    </button>
+                        <button
+                            type="button"
+                            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                            disabled={currentPage >= totalPages || isLoadingStudents}
+                            aria-label="Next page"
+                            className="w-7 h-7 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                            <ArrowRight2 size={12} />
+                        </button>
+                    </div>
                 </div>
             </div>
 
             {/* Student Detail Slide-Over Drawer */}
-            {selectedStudent && (
+            {selectedStudentId && (
                 <>
                     {/* Backdrop */}
                     <div
                         className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
-                        onClick={() => setSelectedStudent(null)}
+                        onClick={() => setSelectedStudentId(null)}
                     />
 
                     {/* Slide-over Panel */}
@@ -575,277 +524,348 @@ export default function StudentPage() {
                             <div className="w-full flex justify-end pb-2">
                                 <button
                                     type="button"
-                                    onClick={() => setSelectedStudent(null)}
+                                    onClick={() => setSelectedStudentId(null)}
+                                    aria-label="Close student details"
                                     className="w-8 h-8 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-300 transition-colors cursor-pointer"
                                 >
                                     <CloseCircle size={18} />
                                 </button>
                             </div>
 
-                            {/* Profile Header Box */}
-                            <div className="border border-primary-300 rounded-2xl p-4 sm:p-5 bg-white relative flex items-center justify-between gap-4 mt-1">
-                                <div className="flex items-center gap-3.5">
-                                    <div className="w-16 h-16 rounded-full border-2 border-primary-300 overflow-hidden shrink-0 bg-primary-100 flex items-center justify-center">
-                                        <img
-                                            src={selectedStudent.avatar}
-                                            alt={selectedStudent.name}
-                                            className="w-full h-full object-cover"
-                                        />
+                            {isLoadingDetail ? (
+                                <div className="flex flex-col gap-5 mt-2">
+                                    <div className="h-24 rounded-2xl bg-neutral-100 animate-pulse" />
+                                    <div className="grid grid-cols-2 gap-3.5">
+                                        <div className="h-18 rounded-xl bg-neutral-100 animate-pulse" />
+                                        <div className="h-18 rounded-xl bg-neutral-100 animate-pulse" />
+                                        <div className="h-18 rounded-xl bg-neutral-100 animate-pulse" />
+                                        <div className="h-18 rounded-xl bg-neutral-100 animate-pulse" />
                                     </div>
-                                    <div className="flex flex-col gap-0.5">
-                                        <CustomText
-                                            type="body-lg-bold"
-                                            className="text-neutral-500 font-bold text-base"
-                                        >
-                                            {selectedStudent.name}
-                                        </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-300 text-xs"
-                                        >
-                                            {selectedStudent.username}
-                                        </CustomText>
-                                        <div className="flex items-center gap-2 mt-1">
-                                            <span className="text-xs text-neutral-400 flex items-center gap-1 font-medium">
-                                                <Award size={13} className="text-accent-300" />
-                                                Current Badge
-                                            </span>
-                                            <span className="flex items-center gap-1 bg-[#eaeffa] text-primary-400 px-2 py-0.5 rounded-md text-[11px] font-semibold">
-                                                <span>🪙</span>
-                                                <span>{selectedStudent.preppoints} PP</span>
-                                            </span>
+                                    <div className="h-28 rounded-xl bg-neutral-100 animate-pulse" />
+                                    <div className="h-28 rounded-xl bg-neutral-100 animate-pulse" />
+                                </div>
+                            ) : isDetailError || !studentDetail ? (
+                                <div className="py-16 flex flex-col items-center text-center gap-3">
+                                    <CustomText type="body-sm" className="text-neutral-400 text-sm">
+                                        Unable to load student details.
+                                    </CustomText>
+                                    <button
+                                        type="button"
+                                        onClick={() => refetchDetail()}
+                                        className="px-4 py-2 rounded-xl bg-primary-300 text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            ) : (
+                                <>
+                                    {/* Profile Header Box */}
+                                    <div className="border border-primary-300 rounded-2xl p-4 sm:p-5 bg-white relative flex items-center justify-between gap-4 mt-1">
+                                        <div className="flex items-center gap-3.5 min-w-0">
+                                            <div className="w-16 h-16 rounded-full border-2 border-primary-300 overflow-hidden shrink-0 bg-primary-100 flex items-center justify-center">
+                                                {studentDetail.profile_picture ? (
+                                                    <img
+                                                        src={studentDetail.profile_picture}
+                                                        alt={getFullName(studentDetail)}
+                                                        className="w-full h-full object-cover"
+                                                    />
+                                                ) : (
+                                                    <span className="text-primary-400 font-bold text-lg">
+                                                        {getInitials(studentDetail)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="flex flex-col gap-0.5 min-w-0">
+                                                <CustomText
+                                                    type="body-lg-bold"
+                                                    className="text-neutral-500 font-bold text-base truncate"
+                                                >
+                                                    {getFullName(studentDetail)}
+                                                </CustomText>
+                                                {studentDetail.referral_code && (
+                                                    <CustomText
+                                                        type="body-sm"
+                                                        className="text-neutral-300 text-xs truncate"
+                                                    >
+                                                        Referral: {studentDetail.referral_code}
+                                                    </CustomText>
+                                                )}
+                                                <div className="flex flex-wrap items-center gap-2 mt-1">
+                                                    <span className="text-xs text-neutral-400 flex items-center gap-1 font-medium">
+                                                        <Award size={13} className="text-accent-300" />
+                                                        {studentDetail.total_badges}{" "}
+                                                        {studentDetail.total_badges === 1
+                                                            ? "Badge"
+                                                            : "Badges"}
+                                                    </span>
+                                                    <span className="flex items-center gap-1 bg-[#eaeffa] text-primary-400 px-2 py-0.5 rounded-md text-[11px] font-semibold">
+                                                        <span>
+                                                            {(studentDetail.prep_points ?? 0).toLocaleString()} PP
+                                                        </span>
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="border border-neutral-400 rounded-full px-3 py-1 text-xs text-neutral-500 font-medium shrink-0">
+                                            Best: {studentDetail.best_score ?? 0}
                                         </div>
                                     </div>
-                                </div>
-                                <div className="border border-neutral-400 rounded-full px-3 py-1 text-xs text-neutral-500 font-medium shrink-0">
-                                    {selectedStudent.plan}
-                                </div>
-                            </div>
 
-                            {/* Personal Info */}
-                            <div className="mt-6">
-                                <CustomText
-                                    type="title-md"
-                                    className="font-semibold text-neutral-500 text-sm mb-2.5"
-                                >
-                                    Personal Info
-                                </CustomText>
-                                <div className="grid grid-cols-2 gap-3.5">
-                                    <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                    {/* Personal Info */}
+                                    <div className="mt-6">
                                         <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-350 text-xs mb-1 font-normal"
+                                            type="title-md"
+                                            className="font-semibold text-neutral-500 text-sm mb-2.5"
                                         >
-                                            Email Address
+                                            Personal Info
                                         </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-medium text-xs sm:text-sm truncate"
-                                        >
-                                            {selectedStudent.email}
-                                        </CustomText>
-                                    </div>
-                                    <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-350 text-xs mb-1 font-normal"
-                                        >
-                                            Phone Number
-                                        </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-medium text-xs sm:text-sm"
-                                        >
-                                            {selectedStudent.phone}
-                                        </CustomText>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Preferences */}
-                            <div className="mt-5">
-                                <CustomText
-                                    type="title-md"
-                                    className="font-semibold text-neutral-500 text-sm mb-2.5"
-                                >
-                                    Preferences
-                                </CustomText>
-                                <div className="border border-neutral-100 rounded-xl p-3.5 bg-white mb-3">
-                                    <CustomText
-                                        type="body-sm"
-                                        className="text-neutral-350 text-xs mb-2 font-normal"
-                                    >
-                                        Exam Type
-                                    </CustomText>
-                                    <div className="flex flex-col gap-1">
-                                        {selectedStudent.examTypes.map((type) => (
-                                            <CustomText
-                                                key={type}
-                                                type="body-sm"
-                                                className="text-neutral-500 font-medium text-xs sm:text-sm"
-                                            >
-                                                {type}
-                                            </CustomText>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
-                                    <CustomText
-                                        type="body-sm"
-                                        className="text-neutral-350 text-xs mb-2 font-normal"
-                                    >
-                                        Goals
-                                    </CustomText>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        {selectedStudent.goals.map((g) => (
-                                            <div key={g.exam}>
+                                        <div className="grid grid-cols-2 gap-3.5">
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
                                                 <CustomText
                                                     type="body-sm"
-                                                    className="text-neutral-500 font-bold text-xs mb-0.5"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
                                                 >
-                                                    {g.exam}
+                                                    Email Address
                                                 </CustomText>
                                                 <CustomText
                                                     type="body-sm"
-                                                    className="text-neutral-400 text-xs font-normal"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm truncate"
                                                 >
-                                                    {g.goal}
+                                                    {studentDetail.email}
                                                 </CustomText>
                                             </div>
-                                        ))}
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Phone Number
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm"
+                                                >
+                                                    {studentDetail.phone || "—"}
+                                                </CustomText>
+                                            </div>
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    State
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm"
+                                                >
+                                                    {studentDetail.state || "—"}
+                                                </CustomText>
+                                            </div>
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    University
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm truncate"
+                                                >
+                                                    {studentDetail.university || "—"}
+                                                </CustomText>
+                                            </div>
+                                        </div>
                                     </div>
-                                </div>
-                            </div>
 
-                            {/* Exams */}
-                            <div className="mt-5">
-                                <CustomText
-                                    type="title-md"
-                                    className="font-semibold text-neutral-500 text-sm mb-2.5"
-                                >
-                                    Exams
-                                </CustomText>
-                                <div className="border border-neutral-100 rounded-xl p-3.5 bg-white mb-3">
-                                    <div className="flex items-center gap-2 mb-2.5">
-                                        <Image
-                                            src="/images/landing/jamb.png"
-                                            alt="JAMB"
-                                            width={18}
-                                            height={18}
-                                            className="object-contain"
-                                        />
+                                    {/* Preferences */}
+                                    <div className="mt-5">
                                         <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-bold text-xs"
+                                            type="title-md"
+                                            className="font-semibold text-neutral-500 text-sm mb-2.5"
                                         >
-                                            JAMB
+                                            Preferences
                                         </CustomText>
+                                        <div className="border border-neutral-100 rounded-xl p-3.5 bg-white mb-3">
+                                            <CustomText
+                                                type="body-sm"
+                                                className="text-neutral-350 text-xs mb-2 font-normal"
+                                            >
+                                                Exam Types
+                                            </CustomText>
+                                            {studentDetail.examinations &&
+                                                studentDetail.examinations.length > 0 ? (
+                                                <div className="flex flex-wrap gap-2">
+                                                    {studentDetail.examinations.map((type) => (
+                                                        <span
+                                                            key={type}
+                                                            className="px-2.5 py-1 rounded-lg bg-primary-100 text-primary-400 font-semibold text-xs uppercase"
+                                                        >
+                                                            {type}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-400 text-xs"
+                                                >
+                                                    None selected
+                                                </CustomText>
+                                            )}
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3.5">
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Current Expectation
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm"
+                                                >
+                                                    {studentDetail.current_expectation || "—"}
+                                                </CustomText>
+                                            </div>
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Target Exam Date
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-500 font-medium text-xs sm:text-sm"
+                                                >
+                                                    {studentDetail.current_examination_date || "—"}
+                                                </CustomText>
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-4 text-xs text-neutral-400 font-medium">
-                                        <span>1999</span>
-                                        <span>2005</span>
-                                        <span>2020</span>
-                                        <span>2023</span>
-                                        <span>2025</span>
-                                    </div>
-                                </div>
-                                <div className="border border-neutral-100 rounded-xl p-3.5 bg-white">
-                                    <div className="flex items-center gap-2 mb-2.5">
-                                        <Image
-                                            src="/images/landing/waec.png"
-                                            alt="WAEC"
-                                            width={18}
-                                            height={18}
-                                            className="object-contain"
-                                        />
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-bold text-xs"
-                                        >
-                                            WAEC
-                                        </CustomText>
-                                    </div>
-                                    <div className="flex items-center gap-4 text-xs text-neutral-400 font-medium">
-                                        <span>1999</span>
-                                        <span>2005</span>
-                                        <span>2020</span>
-                                        <span>2023</span>
-                                        <span>2025</span>
-                                    </div>
-                                </div>
-                            </div>
 
-                            {/* Badges */}
-                            <div className="mt-5">
-                                <CustomText
-                                    type="title-md"
-                                    className="font-semibold text-neutral-500 text-sm mb-2.5"
-                                >
-                                    Badges
-                                </CustomText>
-                                <div className="grid grid-cols-3 gap-3">
-                                    <div className="bg-[#fafafc] border border-neutral-100 rounded-xl p-3 flex flex-col items-center text-center">
-                                        <RosetteBadgeIcon />
+                                    {/* Exam Activity */}
+                                    <div className="mt-5">
                                         <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-bold text-xs mt-2"
+                                            type="title-md"
+                                            className="font-semibold text-neutral-500 text-sm mb-2.5"
                                         >
-                                            Badge Name
+                                            Exam Activity
                                         </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-350 text-[11px] mt-0.5"
-                                        >
-                                            How badge is earned
-                                        </CustomText>
+                                        <div className="grid grid-cols-3 gap-3">
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white text-center">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Total Exams
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-lg-bold"
+                                                    className="text-neutral-500 font-bold text-lg"
+                                                >
+                                                    {studentDetail.total_exams.toLocaleString()}
+                                                </CustomText>
+                                            </div>
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white text-center">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Mock Exams
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-lg-bold"
+                                                    className="text-neutral-500 font-bold text-lg"
+                                                >
+                                                    {studentDetail.total_mock_exams.toLocaleString()}
+                                                </CustomText>
+                                            </div>
+                                            <div className="border border-neutral-100 rounded-xl p-3.5 bg-white text-center">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs mb-1 font-normal"
+                                                >
+                                                    Practice Exams
+                                                </CustomText>
+                                                <CustomText
+                                                    type="body-lg-bold"
+                                                    className="text-neutral-500 font-bold text-lg"
+                                                >
+                                                    {studentDetail.total_practice_exams.toLocaleString()}
+                                                </CustomText>
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div className="bg-[#fafafc] border border-neutral-100 rounded-xl p-3 flex flex-col items-center text-center">
-                                        <RosetteBadgeIcon />
+
+                                    {/* Badges */}
+                                    <div className="mt-5">
                                         <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-bold text-xs mt-2"
+                                            type="title-md"
+                                            className="font-semibold text-neutral-500 text-sm mb-2.5"
                                         >
-                                            Badge Name
+                                            Badges ({studentDetail.total_badges})
                                         </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-350 text-[11px] mt-0.5"
-                                        >
-                                            How badge is earned
-                                        </CustomText>
+                                        {studentDetail.badges && studentDetail.badges.length > 0 ? (
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                                {studentDetail.badges.map((badge) => (
+                                                    <div
+                                                        key={badge.id}
+                                                        className="bg-[#fafafc] border border-neutral-100 rounded-xl p-3 flex flex-col items-center text-center"
+                                                    >
+                                                        {badge.image ? (
+                                                            <img
+                                                                src={badge.image}
+                                                                alt={badge.title}
+                                                                className="w-10 h-10 object-contain"
+                                                            />
+                                                        ) : (
+                                                            <RosetteBadgeIcon muted={!badge.is_active} />
+                                                        )}
+                                                        <CustomText
+                                                            type="body-sm"
+                                                            className="text-neutral-500 font-bold text-xs mt-2"
+                                                        >
+                                                            {badge.title}
+                                                        </CustomText>
+                                                        <CustomText
+                                                            type="body-sm"
+                                                            className="text-neutral-350 text-[11px] mt-0.5"
+                                                        >
+                                                            {badge.description}
+                                                        </CustomText>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="border border-neutral-100 rounded-xl p-4 bg-[#fafafc] text-center">
+                                                <CustomText
+                                                    type="body-sm"
+                                                    className="text-neutral-350 text-xs"
+                                                >
+                                                    No badges earned yet.
+                                                </CustomText>
+                                            </div>
+                                        )}
                                     </div>
-                                    <div className="bg-[#fafafc] border border-neutral-100 rounded-xl p-3 flex flex-col items-center text-center">
-                                        <RosetteBadgeIcon muted />
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-500 font-bold text-xs mt-2"
-                                        >
-                                            Badge Name
-                                        </CustomText>
-                                        <CustomText
-                                            type="body-sm"
-                                            className="text-neutral-350 text-[11px] mt-0.5"
-                                        >
-                                            How badge is earned
-                                        </CustomText>
-                                    </div>
-                                </div>
-                            </div>
+                                </>
+                            )}
                         </div>
 
                         {/* Drawer Footer */}
-                        <div className="mt-8 pt-4 flex items-center justify-between border-t border-neutral-100">
-                            <CustomText type="body-sm" className="text-neutral-400 text-xs">
-                                Last Login: {selectedStudent.lastLogin}
-                            </CustomText>
-                            <button
-                                type="button"
-                                onClick={() => handleRemoveUser(selectedStudent.id)}
-                                className="bg-error-300 hover:bg-error-350 text-white rounded-xl px-5 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                                Remove User
-                            </button>
-                        </div>
+                        {studentDetail && !isLoadingDetail && (
+                            <div className="mt-8 pt-4 flex items-center justify-between border-t border-neutral-100 gap-4">
+                                <CustomText type="body-sm" className="text-neutral-400 text-xs">
+                                    Joined: {formatDate(studentDetail.created_at)}
+                                </CustomText>
+                                <CustomText type="body-sm" className="text-neutral-400 text-xs">
+                                    Last Active: {formatRelativeTime(studentDetail.updated_at)}
+                                </CustomText>
+                            </div>
+                        )}
                     </aside>
                 </>
             )}

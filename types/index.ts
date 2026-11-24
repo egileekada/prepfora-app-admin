@@ -7,3 +7,5 @@ export type IconSvgProps = SVGProps<SVGSVGElement> & {
 export * from "./auth";
 export * from "./analytics";
 export * from "./affiliate";
+export * from "./student";
+export * from "./question";

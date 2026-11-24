@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { FormikProvider, useFormik } from "formik";
+import * as Yup from "yup";
+import { Checkbox } from "@heroui/react";
 import {
     Add,
     ArrowDown2,
@@ -10,141 +13,290 @@ import {
     More,
     SearchNormal1,
 } from "iconsax-reactjs";
-import { CustomText } from "@/components/ui";
+import {
+    CustomButton,
+    CustomField,
+    CustomText,
+    FormikField,
+} from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { useCreateCustomQuestion, useGetCustomQuestions } from "@/hooks/useQuestions";
+import {
+    CreateCustomQuestionPayload,
+    CustomQuestion,
+    CustomQuestionExamType,
+    QuestionOption,
+} from "@/types/question";
 
-interface Exam {
-    id: string;
+interface ExamMeta {
+    id: CustomQuestionExamType;
     acronym: string;
     fullName: string;
-    mocks: string;
-    subjects: string;
 }
 
-interface QuestionItem {
-    id: number;
-    statement: string;
-    options: { key: string; text: string; isCorrect?: boolean }[];
-    theoryAnswer: string;
-}
-
-const summaryStats = [
-    { title: "Total Exams", value: "5" },
-    { title: "Total Questions", value: "12,850" },
-    { title: "Total Subjects", value: "245" },
-    { title: "Total Topics", value: "245" },
-];
-
-const initialExams: Exam[] = [
+const EXAMS: ExamMeta[] = [
     {
         id: "waec",
         acronym: "WAEC",
-        fullName: "Joint Admissions and Matriculation Board",
-        mocks: "1999 - 2025",
-        subjects: "18+ Subjects",
+        fullName: "West African Examinations Council",
     },
     {
-        id: "jamb",
-        acronym: "JAMB",
-        fullName: "Joint Admissions and Matriculation Board",
-        mocks: "1999 - 2025",
-        subjects: "18+ Subjects",
+        id: "utme",
+        acronym: "UTME",
+        fullName: "Unified Tertiary Matriculation Examination (JAMB)",
     },
     {
         id: "neco",
         acronym: "NECO",
-        fullName: "Joint Admissions and Matriculation Board",
-        mocks: "1999 - 2025",
-        subjects: "18+ Subjects",
+        fullName: "National Examinations Council",
     },
     {
         id: "post-utme",
         acronym: "POST-UTME",
-        fullName: "Joint Admissions and Matriculation Board",
-        mocks: "1999 - 2025",
-        subjects: "18+ Subjects",
+        fullName: "Post-Unified Tertiary Matriculation Examination",
     },
 ];
 
-const mockQuestions: QuestionItem[] = Array.from({ length: 20 }, (_, i) => ({
-    id: i + 1,
-    statement:
-        "Find the derivative of the function \\( f(x) = e^{2x} \\sin(3x) \\) with respect to \\( x \\).",
-    options: [
-        {
-            key: "A",
-            text: "\\( f'(x) = 2e^{2x} \\sin(3x) + 3e^{2x} \\cos(3x) \\)",
-            isCorrect: true,
-        },
-        {
-            key: "B",
-            text: "\\( f'(x) = e^{2x} (2\\sin(3x) + 3\\cos(3x)) \\)",
-        },
-        {
-            key: "C",
-            text: "\\( f'(x) = 6e^{2x} \\cos(3x) \\)",
-        },
-        {
-            key: "D",
-            text: "\\( f'(x) = e^{2x} \\sin(3x) + \\cos(3x) \\)",
-        },
-    ],
-    theoryAnswer:
-        "This is going to be the long form answer that the admin will see about the question that was asked",
+const DEFAULT_PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const EXAM_SELECT_OPTIONS = EXAMS.map((exam) => ({
+    label: exam.acronym,
+    value: exam.id,
 }));
+
+const createQuestionValidationSchema = Yup.object({
+    question: Yup.string().trim().required("Question is required"),
+    image: Yup.string().trim().url("Enter a valid URL").optional(),
+});
+
+interface CreateQuestionFormState {
+    question: string;
+    examtype: CustomQuestionExamType | "";
+    examyear: string;
+    subject: string;
+    category: string;
+    section: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    optionE: string;
+    answer: string;
+    solution: string;
+    image: string;
+    has_passage: boolean;
+}
+
+const initialFormState: CreateQuestionFormState = {
+    question: "",
+    examtype: "",
+    examyear: "",
+    subject: "",
+    category: "",
+    section: "",
+    optionA: "",
+    optionB: "",
+    optionC: "",
+    optionD: "",
+    optionE: "",
+    answer: "",
+    solution: "",
+    image: "",
+    has_passage: false,
+};
+
+function getOptionEntries(option: QuestionOption | null | undefined): { key: string; text: string }[] {
+    if (!option || typeof option !== "object") return [];
+    return Object.entries(option)
+        .filter(([, val]) => typeof val === "string" && val.trim().length > 0)
+        .map(([key, val]) => ({
+            key: key.toUpperCase(),
+            text: (val as string).trim(),
+        }));
+}
+
+function getPaginationRange(currentPage: number, totalPages: number): (number | "ellipsis")[] {
+    if (totalPages <= 5) {
+        return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+
+    const pages: (number | "ellipsis")[] = [1];
+
+    if (currentPage > 3) {
+        pages.push("ellipsis");
+    }
+
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+
+    for (let i = start; i <= end; i++) {
+        pages.push(i);
+    }
+
+    if (currentPage < totalPages - 2) {
+        pages.push("ellipsis");
+    }
+
+    pages.push(totalPages);
+    return pages;
+}
 
 export default function QuestionPage() {
     // Navigation view state: "exams" | "list" | "detail"
     const [view, setView] = useState<"exams" | "list" | "detail">("exams");
-    const [selectedExam, setSelectedExam] = useState<Exam>(initialExams[0]);
+    const [selectedExamType, setSelectedExamType] = useState<string>("");
 
-    // Add Exam Modal state
-    const [isAddExamOpen, setIsAddExamOpen] = useState(false);
-    const [newExamAcronym, setNewExamAcronym] = useState("");
-    const [newExamFullName, setNewExamFullName] = useState("");
-    const [exams, setExams] = useState<Exam[]>(initialExams);
-
-    // Import Questions Modal state
+    // Modals
+    const [isAddQuestionOpen, setIsAddQuestionOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
-    // List view filters
-    const [searchQuery, setSearchQuery] = useState("");
-    const [selectedSubject, setSelectedSubject] = useState("Mathematics");
-    const [selectedYear, setSelectedYear] = useState("2021");
-    const [selectedMode, setSelectedMode] = useState("Theory");
-    const [isSubjectDropdownOpen, setIsSubjectDropdownOpen] = useState(false);
-    const [isYearDropdownOpen, setIsYearDropdownOpen] = useState(false);
-    const [isModeDropdownOpen, setIsModeDropdownOpen] = useState(false);
+    // Server-side filters for GET /questions/custom
+    const [subjectInput, setSubjectInput] = useState("");
+    const [debouncedSubject, setDebouncedSubject] = useState("");
+    const [categoryInput, setCategoryInput] = useState("");
+    const [debouncedCategory, setDebouncedCategory] = useState("");
+    const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
     const [currentPage, setCurrentPage] = useState(1);
 
+    // Dropdown open states
+    const [isExamDropdownOpen, setIsExamDropdownOpen] = useState(false);
+    const [isLimitDropdownOpen, setIsLimitDropdownOpen] = useState(false);
+
     // Detail view state
-    const [currentQuestionIndex, setCurrentQuestionIndex] = useState(6); // index 6 = question 7
-    const [activeTab, setActiveTab] = useState<"Objective" | "Theory">("Objective");
+    const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
 
-    const subjectOptions = ["Mathematics", "English", "Physics", "Chemistry", "Biology"];
-    const yearOptions = ["2025", "2024", "2023", "2022", "2021", "2020"];
-    const modeOptions = ["Objective", "Theory"];
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSubject(subjectInput);
+            setDebouncedCategory(categoryInput);
+            setCurrentPage(1);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [subjectInput, categoryInput]);
 
-    const handleAddExam = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!newExamAcronym.trim() || !newExamFullName.trim()) return;
+    // Summary count query (unfiltered total)
+    const { data: totalSummaryResponse } = useGetCustomQuestions({
+        page: 1,
+        limit: 1,
+    });
 
-        const newExam: Exam = {
-            id: newExamAcronym.toLowerCase().replace(/\s+/g, "-"),
-            acronym: newExamAcronym.trim().toUpperCase(),
-            fullName: newExamFullName.trim(),
-            mocks: "1999 - 2025",
-            subjects: "18+ Subjects",
-        };
+    // Main paginated list query (server-filtered)
+    const {
+        data: questionsResponse,
+        isLoading: isLoadingQuestions,
+        isFetching: isFetchingQuestions,
+        isError: isQuestionsError,
+        refetch: refetchQuestions,
+    } = useGetCustomQuestions({
+        page: currentPage,
+        limit: pageSize,
+        subject: debouncedSubject,
+        category: debouncedCategory,
+        examtype: selectedExamType,
+    });
 
-        setExams((prev) => [...prev, newExam]);
-        setNewExamAcronym("");
-        setNewExamFullName("");
-        setIsAddExamOpen(false);
+    const createQuestionMutation = useCreateCustomQuestion();
+
+    const questions = useMemo(
+        () => questionsResponse?.questions ?? [],
+        [questionsResponse]
+    );
+    const pagination = questionsResponse?.pagination;
+    const totalQuestionsInView = pagination?.total ?? 0;
+    const perPage = pagination?.per_page ?? pageSize;
+    const totalPages = Math.max(1, Math.ceil(totalQuestionsInView / perPage));
+
+    const summaryStats = useMemo(() => {
+        const totalQuestions =
+            totalSummaryResponse?.pagination?.total !== undefined
+                ? totalSummaryResponse.pagination.total.toLocaleString()
+                : "—";
+        const uniqueSubjects = new Set(
+            questions.map((q) => q.subject?.trim()).filter(Boolean)
+        ).size;
+        const uniqueCategories = new Set(
+            questions.map((q) => q.category?.trim()).filter(Boolean)
+        ).size;
+
+        return [
+            { title: "Available Exams", value: EXAMS.length.toString() },
+            { title: "Total Custom Questions", value: totalQuestions },
+            { title: "Subjects (Current Page)", value: uniqueSubjects.toString() },
+            { title: "Categories (Current Page)", value: uniqueCategories.toString() },
+        ];
+    }, [totalSummaryResponse, questions]);
+
+    const paginationRange = useMemo(
+        () => getPaginationRange(currentPage, totalPages),
+        [currentPage, totalPages]
+    );
+
+    const rangeStart = totalQuestionsInView === 0 ? 0 : (currentPage - 1) * perPage + 1;
+    const rangeEnd = Math.min(currentPage * perPage, totalQuestionsInView);
+
+    const selectedExamMeta = useMemo(
+        () => EXAMS.find((e) => e.id === selectedExamType) ?? null,
+        [selectedExamType]
+    );
+
+    const activeExamLabel = selectedExamMeta ? selectedExamMeta.acronym : "All Exams";
+
+    const currentQuestion: CustomQuestion | undefined =
+        questions[currentQuestionIndex] ?? questions[0];
+
+    const formik = useFormik<CreateQuestionFormState>({
+        initialValues: initialFormState,
+        validationSchema: createQuestionValidationSchema,
+        onSubmit: async (values, helpers) => {
+            const optionObj: QuestionOption = {};
+            if (values.optionA.trim()) optionObj.a = values.optionA.trim();
+            if (values.optionB.trim()) optionObj.b = values.optionB.trim();
+            if (values.optionC.trim()) optionObj.c = values.optionC.trim();
+            if (values.optionD.trim()) optionObj.d = values.optionD.trim();
+            if (values.optionE.trim()) optionObj.e = values.optionE.trim();
+
+            const hasOptions = Object.keys(optionObj).length > 0;
+
+            const payload: CreateCustomQuestionPayload = {
+                question: values.question.trim(),
+                subject: values.subject.trim() || null,
+                category: values.category.trim() || null,
+                section: values.section.trim() || null,
+                examtype: values.examtype || null,
+                examyear: values.examyear.trim() || null,
+                option: hasOptions ? optionObj : null,
+                answer: values.answer.trim() || null,
+                solution: values.solution.trim() || null,
+                image: values.image.trim() || null,
+                has_passage: values.has_passage,
+            };
+
+            try {
+                await createQuestionMutation.mutateAsync(payload);
+                helpers.resetForm({ values: initialFormState });
+                setIsAddQuestionOpen(false);
+            } catch {
+                // Error toast handled by mutation onError
+            }
+        },
+    });
+
+    const openAddQuestionModal = () => {
+        formik.resetForm({
+            values: {
+                ...initialFormState,
+                examtype: (selectedExamMeta?.id as CustomQuestionExamType) || "",
+                subject: subjectInput.trim(),
+                category: categoryInput.trim(),
+            },
+        });
+        setIsAddQuestionOpen(true);
     };
 
-    const handleSelectExamCard = (exam: Exam) => {
-        setSelectedExam(exam);
+    const handleSelectExamCard = (examType: string) => {
+        setSelectedExamType(examType);
+        setCurrentPage(1);
+        setCurrentQuestionIndex(0);
         setView("list");
     };
 
@@ -153,7 +305,15 @@ export default function QuestionPage() {
         setView("detail");
     };
 
-    const currentQuestion = mockQuestions[currentQuestionIndex] || mockQuestions[0];
+    const handleClearFilters = () => {
+        setSubjectInput("");
+        setDebouncedSubject("");
+        setCategoryInput("");
+        setDebouncedCategory("");
+        setSelectedExamType("");
+        setPageSize(DEFAULT_PAGE_SIZE);
+        setCurrentPage(1);
+    };
 
     return (
         <section className="w-full flex flex-col gap-8 pb-12">
@@ -162,13 +322,24 @@ export default function QuestionPage() {
             {/* ======================================================== */}
             {view === "exams" && (
                 <>
-                    {/* Header Title */}
-                    <CustomText
-                        type="headline-sm"
-                        className="font-medium text-neutral-500 text-2xl lg:text-[26px] tracking-tight"
-                    >
-                        Question Library
-                    </CustomText>
+                    {/* Header Title + Add Question Button */}
+                    <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <CustomText
+                            type="headline-sm"
+                            className="font-medium text-neutral-500 text-2xl lg:text-[26px] tracking-tight"
+                        >
+                            Question Library
+                        </CustomText>
+
+                        <button
+                            type="button"
+                            onClick={openAddQuestionModal}
+                            className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer self-start sm:self-center shadow-xs flex items-center gap-2"
+                        >
+                            <Add size={18} />
+                            <span>Add Question</span>
+                        </button>
+                    </div>
 
                     {/* Summary 4 Stat Cards */}
                     <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -203,29 +374,29 @@ export default function QuestionPage() {
                         </CustomText>
 
                         {/* Exam Cards Grid */}
-                        <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                            {/* "Add New Exam" Card */}
+                        <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
+                            {/* "All Custom Questions" Card */}
                             <button
                                 type="button"
-                                onClick={() => setIsAddExamOpen(true)}
+                                onClick={() => handleSelectExamCard("")}
                                 className="border-2 border-dashed border-primary-300 rounded-2xl p-6 bg-[#f0f4fd] flex flex-col items-center justify-center gap-3 cursor-pointer min-h-[175px] hover:bg-[#e6eeff] transition-colors text-center"
                             >
-                                <div className="w-12 h-12 rounded-xl bg-primary-300 text-white flex items-center justify-center shadow-xs">
-                                    <Add size={22} />
+                                <div className="w-12 h-12 rounded-xl bg-primary-300 text-white flex items-center justify-center shadow-xs font-bold text-sm">
+                                    ALL
                                 </div>
                                 <CustomText
                                     type="body-md-bold"
                                     className="font-semibold text-sm text-neutral-500"
                                 >
-                                    Add New Exam
+                                    All Custom Questions
                                 </CustomText>
                             </button>
 
-                            {/* Existing Exam Cards */}
-                            {exams.map((exam) => (
+                            {/* Supported Backend Exam Type Cards */}
+                            {EXAMS.map((exam) => (
                                 <div
                                     key={exam.id}
-                                    onClick={() => handleSelectExamCard(exam)}
+                                    onClick={() => handleSelectExamCard(exam.id)}
                                     className="bg-white rounded-2xl p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)] border border-transparent hover:border-primary-200 transition-all flex flex-col justify-between min-h-[175px] cursor-pointer"
                                 >
                                     <div>
@@ -237,29 +408,14 @@ export default function QuestionPage() {
                                         </CustomText>
                                         <CustomText
                                             type="body-sm"
-                                            className="text-neutral-400 text-xs mt-1.5 line-clamp-2"
+                                            className="text-neutral-400 text-xs mt-1.5 line-clamp-3"
                                         >
                                             {exam.fullName}
                                         </CustomText>
                                     </div>
 
-                                    <div className="flex items-center justify-between pt-4 text-xs">
-                                        <div>
-                                            <span className="font-semibold text-neutral-500 block text-[11px]">
-                                                Available mocks
-                                            </span>
-                                            <span className="text-neutral-400 text-[11px]">
-                                                {exam.mocks}
-                                            </span>
-                                        </div>
-                                        <div>
-                                            <span className="font-semibold text-neutral-500 block text-[11px]">
-                                                Subjects
-                                            </span>
-                                            <span className="text-neutral-400 text-[11px]">
-                                                {exam.subjects}
-                                            </span>
-                                        </div>
+                                    <div className="pt-4 text-xs text-primary-300 font-semibold">
+                                        View Questions →
                                     </div>
                                 </div>
                             ))}
@@ -273,7 +429,7 @@ export default function QuestionPage() {
             {/* ======================================================== */}
             {view === "list" && (
                 <div className="w-full flex flex-col gap-6">
-                    {/* Header with Back button and Import Button */}
+                    {/* Header with Back button, Add Question & Import Button */}
                     <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
                             <button
@@ -286,85 +442,129 @@ export default function QuestionPage() {
                                 </span>
                                 <span>Back to Question Library</span>
                             </button>
-                            <CustomText
-                                type="headline-sm"
-                                className="font-medium text-neutral-500 text-2xl lg:text-[26px] tracking-tight"
-                            >
-                                {selectedExam.acronym} Questions
-                            </CustomText>
+                            <div className="flex items-center gap-3">
+                                <CustomText
+                                    type="headline-sm"
+                                    className="font-medium text-neutral-500 text-2xl lg:text-[26px] tracking-tight"
+                                >
+                                    {selectedExamMeta
+                                        ? `${selectedExamMeta.acronym} Questions`
+                                        : "All Custom Questions"}
+                                </CustomText>
+                                {isFetchingQuestions && !isLoadingQuestions && (
+                                    <span className="text-xs text-neutral-350">Updating...</span>
+                                )}
+                            </div>
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={() => setIsImportModalOpen(true)}
-                            className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-6 py-2.5 font-semibold text-sm transition-colors cursor-pointer self-start sm:self-center shadow-xs"
-                        >
-                            Import Questions
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+                            <button
+                                type="button"
+                                onClick={openAddQuestionModal}
+                                className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                            >
+                                <Add size={18} />
+                                <span>Add Question</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setIsImportModalOpen(true)}
+                                className="bg-white hover:bg-neutral-50 text-neutral-500 border border-neutral-300 rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer"
+                            >
+                                Import Questions
+                            </button>
+                        </div>
                     </div>
 
-                    {/* Search & Filter Bar */}
+                    {/* Server-side Filter Bar (subject, category, examtype, limit) */}
                     <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
-                        {/* Search Input */}
-                        <div className="relative w-full max-w-sm">
-                            <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                                <SearchNormal1 size={18} className="text-neutral-300" />
-                            </span>
-                            <input
-                                type="text"
-                                placeholder="Search"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full bg-white border border-neutral-300 rounded-xl pl-10 pr-4 py-2.5 text-sm text-neutral-500 placeholder:text-neutral-300 focus:outline-none focus:border-primary-300 transition-colors"
-                            />
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:max-w-xl">
+                            {/* Subject Filter Input */}
+                            <div className="flex-1">
+                                <CustomField
+                                    placeholder="Filter by subject"
+                                    value={subjectInput}
+                                    onChange={(val) => setSubjectInput(String(val ?? ""))}
+                                    prefix={<SearchNormal1 size={16} className="text-neutral-300" />}
+                                />
+                            </div>
+
+                            {/* Category Filter Input */}
+                            <div className="flex-1">
+                                <CustomField
+                                    placeholder="Filter by category"
+                                    value={categoryInput}
+                                    onChange={(val) => setCategoryInput(String(val ?? ""))}
+                                    prefix={<SearchNormal1 size={16} className="text-neutral-300" />}
+                                />
+                            </div>
                         </div>
 
-                        {/* Filter by Dropdowns */}
+                        {/* Dropdowns: Exam Type & Per Page */}
                         <div className="flex flex-wrap items-center gap-3">
                             <CustomText type="body-sm" className="text-neutral-400 text-sm font-normal">
                                 Filter by:
                             </CustomText>
 
-                            {/* Subject Dropdown */}
+                            {/* Exam Type Dropdown */}
                             <div className="relative">
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        setIsSubjectDropdownOpen(!isSubjectDropdownOpen);
-                                        setIsYearDropdownOpen(false);
-                                        setIsModeDropdownOpen(false);
+                                        setIsExamDropdownOpen(!isExamDropdownOpen);
+                                        setIsLimitDropdownOpen(false);
                                     }}
                                     className="flex items-center gap-3 border border-neutral-300 rounded-xl px-3.5 py-2 text-neutral-500 bg-white hover:border-neutral-400 transition-colors cursor-pointer text-sm"
                                 >
-                                    <span className="font-medium text-xs sm:text-sm">{selectedSubject}</span>
+                                    <span className="font-medium text-xs sm:text-sm">
+                                        {activeExamLabel}
+                                    </span>
                                     <span className="w-5 h-5 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
                                         <ArrowDown2 size={10} className="text-neutral-500" />
                                     </span>
                                 </button>
 
-                                {isSubjectDropdownOpen && (
+                                {isExamDropdownOpen && (
                                     <>
                                         <div
                                             className="fixed inset-0 z-20"
-                                            onClick={() => setIsSubjectDropdownOpen(false)}
+                                            onClick={() => setIsExamDropdownOpen(false)}
                                         />
-                                        <div className="absolute right-0 mt-2 w-36 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
-                                            {subjectOptions.map((s) => (
+                                        <div className="absolute right-0 mt-2 w-40 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedExamType("");
+                                                    setCurrentPage(1);
+                                                    setIsExamDropdownOpen(false);
+                                                }}
+                                                className={cn(
+                                                    "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
+                                                    selectedExamType === ""
+                                                        ? "text-primary-300 font-semibold"
+                                                        : "text-neutral-500"
+                                                )}
+                                            >
+                                                All Exams
+                                            </button>
+                                            {EXAMS.map((exam) => (
                                                 <button
-                                                    key={s}
+                                                    key={exam.id}
                                                     type="button"
                                                     onClick={() => {
-                                                        setSelectedSubject(s);
-                                                        setIsSubjectDropdownOpen(false);
+                                                        setSelectedExamType(exam.id);
+                                                        setCurrentPage(1);
+                                                        setIsExamDropdownOpen(false);
                                                     }}
                                                     className={cn(
                                                         "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
-                                                        selectedSubject === s
+                                                        selectedExamType === exam.id
                                                             ? "text-primary-300 font-semibold"
                                                             : "text-neutral-500"
                                                     )}
                                                 >
-                                                    {s}
+                                                    {exam.acronym}
                                                 </button>
                                             ))}
                                         </div>
@@ -372,46 +572,48 @@ export default function QuestionPage() {
                                 )}
                             </div>
 
-                            {/* Year Dropdown */}
+                            {/* Limit Dropdown */}
                             <div className="relative">
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        setIsYearDropdownOpen(!isYearDropdownOpen);
-                                        setIsSubjectDropdownOpen(false);
-                                        setIsModeDropdownOpen(false);
+                                        setIsLimitDropdownOpen(!isLimitDropdownOpen);
+                                        setIsExamDropdownOpen(false);
                                     }}
                                     className="flex items-center gap-3 border border-neutral-300 rounded-xl px-3.5 py-2 text-neutral-500 bg-white hover:border-neutral-400 transition-colors cursor-pointer text-sm"
                                 >
-                                    <span className="font-medium text-xs sm:text-sm">{selectedYear}</span>
+                                    <span className="font-medium text-xs sm:text-sm">
+                                        {pageSize} / page
+                                    </span>
                                     <span className="w-5 h-5 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
                                         <ArrowDown2 size={10} className="text-neutral-500" />
                                     </span>
                                 </button>
 
-                                {isYearDropdownOpen && (
+                                {isLimitDropdownOpen && (
                                     <>
                                         <div
                                             className="fixed inset-0 z-20"
-                                            onClick={() => setIsYearDropdownOpen(false)}
+                                            onClick={() => setIsLimitDropdownOpen(false)}
                                         />
-                                        <div className="absolute right-0 mt-2 w-32 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
-                                            {yearOptions.map((y) => (
+                                        <div className="absolute right-0 mt-2 w-28 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
+                                            {PAGE_SIZE_OPTIONS.map((opt) => (
                                                 <button
-                                                    key={y}
+                                                    key={opt}
                                                     type="button"
                                                     onClick={() => {
-                                                        setSelectedYear(y);
-                                                        setIsYearDropdownOpen(false);
+                                                        setPageSize(opt);
+                                                        setCurrentPage(1);
+                                                        setIsLimitDropdownOpen(false);
                                                     }}
                                                     className={cn(
                                                         "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
-                                                        selectedYear === y
+                                                        pageSize === opt
                                                             ? "text-primary-300 font-semibold"
                                                             : "text-neutral-500"
                                                     )}
                                                 >
-                                                    {y}
+                                                    {opt} rows
                                                 </button>
                                             ))}
                                         </div>
@@ -419,52 +621,18 @@ export default function QuestionPage() {
                                 )}
                             </div>
 
-                            {/* Mode Dropdown (Theory/Objective) */}
-                            <div className="relative">
+                            {(subjectInput ||
+                                categoryInput ||
+                                selectedExamType ||
+                                pageSize !== DEFAULT_PAGE_SIZE) && (
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        setIsModeDropdownOpen(!isModeDropdownOpen);
-                                        setIsSubjectDropdownOpen(false);
-                                        setIsYearDropdownOpen(false);
-                                    }}
-                                    className="flex items-center gap-3 border border-neutral-300 rounded-xl px-3.5 py-2 text-neutral-500 bg-white hover:border-neutral-400 transition-colors cursor-pointer text-sm"
+                                    onClick={handleClearFilters}
+                                    className="text-primary-300 font-semibold text-xs sm:text-sm hover:underline cursor-pointer ml-1"
                                 >
-                                    <span className="font-medium text-xs sm:text-sm">{selectedMode}</span>
-                                    <span className="w-5 h-5 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
-                                        <ArrowDown2 size={10} className="text-neutral-500" />
-                                    </span>
+                                    Clear Filters
                                 </button>
-
-                                {isModeDropdownOpen && (
-                                    <>
-                                        <div
-                                            className="fixed inset-0 z-20"
-                                            onClick={() => setIsModeDropdownOpen(false)}
-                                        />
-                                        <div className="absolute right-0 mt-2 w-32 bg-white rounded-xl shadow-lg border border-neutral-100 py-1.5 z-30 flex flex-col">
-                                            {modeOptions.map((m) => (
-                                                <button
-                                                    key={m}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setSelectedMode(m);
-                                                        setIsModeDropdownOpen(false);
-                                                    }}
-                                                    className={cn(
-                                                        "w-full text-left px-4 py-2 text-xs font-medium transition-colors hover:bg-neutral-50 cursor-pointer",
-                                                        selectedMode === m
-                                                            ? "text-primary-300 font-semibold"
-                                                            : "text-neutral-500"
-                                                    )}
-                                                >
-                                                    {m}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </>
-                                )}
-                            </div>
+                            )}
                         </div>
                     </div>
 
@@ -474,13 +642,16 @@ export default function QuestionPage() {
                             <table className="min-w-full border-collapse">
                                 <thead>
                                     <tr className="bg-primary-100 h-13">
-                                        <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[42%]">
+                                        <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[40%]">
                                             Question
                                         </th>
                                         <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[18%]">
+                                            Subject / Exam
+                                        </th>
+                                        <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[14%]">
                                             Options
                                         </th>
-                                        <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[30%]">
+                                        <th className="px-6 py-4 text-left font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[18%]">
                                             Answer
                                         </th>
                                         <th className="px-6 py-4 text-center font-semibold text-xs text-neutral-500 uppercase tracking-wider w-[10%]">
@@ -489,125 +660,202 @@ export default function QuestionPage() {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-neutral-100/60">
-                                    {mockQuestions.slice(0, 7).map((item, index) => (
-                                        <tr
-                                            key={item.id}
-                                            onClick={() => handleSelectQuestionRow(index)}
-                                            className="h-18 hover:bg-neutral-50/70 transition-colors cursor-pointer"
-                                        >
-                                            <td className="px-6 py-4">
-                                                <div className="flex items-start gap-2.5">
-                                                    <span className="font-bold text-neutral-500 text-sm shrink-0">
-                                                        {index + 1}
-                                                    </span>
-                                                    <CustomText
-                                                        type="body-sm"
-                                                        className="text-neutral-500 font-medium text-xs sm:text-sm line-clamp-2"
+                                    {isLoadingQuestions ? (
+                                        Array.from({ length: 6 }).map((_, idx) => (
+                                            <tr key={idx} className="h-18">
+                                                {Array.from({ length: 5 }).map((__, colIdx) => (
+                                                    <td key={colIdx} className="px-6 py-4">
+                                                        <div className="h-4 bg-neutral-100 rounded animate-pulse w-28" />
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))
+                                    ) : isQuestionsError ? (
+                                        <tr>
+                                            <td
+                                                colSpan={5}
+                                                className="px-6 py-12 text-center text-neutral-400 text-sm"
+                                            >
+                                                <div className="flex flex-col items-center gap-3">
+                                                    <span>Failed to load custom questions.</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => refetchQuestions()}
+                                                        className="px-4 py-1.5 rounded-lg bg-primary-300 text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
                                                     >
-                                                        {item.statement}
-                                                    </CustomText>
+                                                        Retry
+                                                    </button>
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                <CustomText
-                                                    type="body-sm"
-                                                    className="text-neutral-400 text-xs sm:text-sm font-normal"
+                                        </tr>
+                                    ) : questions.length > 0 ? (
+                                        questions.map((item, index) => {
+                                            const optionEntries = getOptionEntries(item.option);
+                                            const rowNumber = (currentPage - 1) * perPage + index + 1;
+                                            return (
+                                                <tr
+                                                    key={item.id}
+                                                    onClick={() => handleSelectQuestionRow(index)}
+                                                    className="h-18 hover:bg-neutral-50/70 transition-colors cursor-pointer"
                                                 >
-                                                    N/A
-                                                </CustomText>
-                                            </td>
-                                            <td className="px-6 py-4">
-                                                <CustomText
-                                                    type="body-sm"
-                                                    className="text-neutral-450 text-xs sm:text-sm font-normal line-clamp-2"
-                                                >
-                                                    This is going to be the long form answer that the
-                                                    admin will see abo...
-                                                </CustomText>
-                                            </td>
+                                                    <td className="px-6 py-4">
+                                                        <div className="flex items-start gap-2.5">
+                                                            <span className="font-bold text-neutral-500 text-sm shrink-0">
+                                                                {rowNumber}
+                                                            </span>
+                                                            <CustomText
+                                                                type="body-sm"
+                                                                className="text-neutral-500 font-medium text-xs sm:text-sm line-clamp-2"
+                                                            >
+                                                                {item.question}
+                                                            </CustomText>
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap">
+                                                        <div className="flex flex-col">
+                                                            <CustomText
+                                                                type="body-sm"
+                                                                className="text-neutral-500 font-medium text-xs sm:text-sm"
+                                                            >
+                                                                {item.subject || "—"}
+                                                            </CustomText>
+                                                            <span className="text-[11px] text-neutral-350 uppercase">
+                                                                {[item.examtype, item.examyear, item.category]
+                                                                    .filter(Boolean)
+                                                                    .join(" • ") || "—"}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap">
+                                                        <CustomText
+                                                            type="body-sm"
+                                                            className="text-neutral-400 text-xs sm:text-sm font-normal"
+                                                        >
+                                                            {optionEntries.length > 0
+                                                                ? `${optionEntries.length} options`
+                                                                : "N/A"}
+                                                        </CustomText>
+                                                    </td>
+                                                    <td className="px-6 py-4">
+                                                        <CustomText
+                                                            type="body-sm"
+                                                            className="text-neutral-450 text-xs sm:text-sm font-normal line-clamp-2"
+                                                        >
+                                                            {item.answer
+                                                                ? item.answer.length === 1
+                                                                    ? item.answer.toUpperCase()
+                                                                    : item.answer
+                                                                : "—"}
+                                                        </CustomText>
+                                                    </td>
+                                                    <td
+                                                        className="px-6 py-4 whitespace-nowrap text-center"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleSelectQuestionRow(index);
+                                                        }}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`View question ${rowNumber}`}
+                                                            className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
+                                                        >
+                                                            <More size={16} />
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    ) : (
+                                        <tr>
                                             <td
-                                                className="px-6 py-4 whitespace-nowrap text-center"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleSelectQuestionRow(index);
-                                                }}
+                                                colSpan={5}
+                                                className="px-6 py-12 text-center text-neutral-350 text-sm"
                                             >
-                                                <button
-                                                    type="button"
-                                                    className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
-                                                >
-                                                    <More size={16} />
-                                                </button>
+                                                <div className="flex flex-col items-center gap-3">
+                                                    <span>No custom questions found.</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={openAddQuestionModal}
+                                                        className="px-4 py-2 rounded-xl bg-primary-300 text-white text-xs font-semibold hover:bg-primary-250 cursor-pointer flex items-center gap-1.5"
+                                                    >
+                                                        <Add size={14} />
+                                                        <span>Add First Question</span>
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
-                                    ))}
+                                    )}
                                 </tbody>
                             </table>
                         </div>
                     </div>
 
                     {/* Pagination Controls */}
-                    <div className="w-full flex items-center justify-end gap-2 pt-2">
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            disabled={currentPage === 1}
-                            className="w-6 h-6 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 cursor-pointer"
-                        >
-                            <ArrowLeft2 size={12} />
-                        </button>
+                    <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+                        <CustomText type="body-sm" className="text-neutral-350 text-xs">
+                            {totalQuestionsInView > 0
+                                ? `Showing ${rangeStart}–${rangeEnd} of ${totalQuestionsInView.toLocaleString()} questions`
+                                : "Showing 0 questions"}
+                        </CustomText>
 
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage(1)}
-                            className="w-6 h-6 rounded-md bg-primary-300 text-white flex items-center justify-center text-xs font-semibold"
-                        >
-                            1
-                        </button>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                                disabled={currentPage <= 1 || isLoadingQuestions}
+                                aria-label="Previous page"
+                                className="w-7 h-7 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                <ArrowLeft2 size={12} />
+                            </button>
 
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage(2)}
-                            className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                        >
-                            2
-                        </button>
+                            {paginationRange.map((item, idx) =>
+                                item === "ellipsis" ? (
+                                    <span
+                                        key={`ellipsis-${idx}`}
+                                        className="text-neutral-300 text-xs px-1"
+                                    >
+                                        ...
+                                    </span>
+                                ) : (
+                                    <button
+                                        key={item}
+                                        type="button"
+                                        onClick={() => setCurrentPage(item)}
+                                        disabled={isLoadingQuestions}
+                                        className={cn(
+                                            "min-w-7 h-7 px-1.5 rounded-md flex items-center justify-center text-xs transition-colors cursor-pointer",
+                                            currentPage === item
+                                                ? "bg-primary-300 text-white font-semibold"
+                                                : "text-neutral-400 hover:text-neutral-500 font-medium"
+                                        )}
+                                    >
+                                        {item}
+                                    </button>
+                                )
+                            )}
 
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage(3)}
-                            className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                        >
-                            3
-                        </button>
-
-                        <span className="text-neutral-300 text-xs px-1">...</span>
-
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage(112)}
-                            className="w-6 h-6 rounded-md text-neutral-400 hover:text-neutral-500 flex items-center justify-center text-xs font-medium"
-                        >
-                            112
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => setCurrentPage((p) => p + 1)}
-                            className="w-6 h-6 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
-                        >
-                            <ArrowRight2 size={12} />
-                        </button>
+                            <button
+                                type="button"
+                                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                                disabled={currentPage >= totalPages || isLoadingQuestions}
+                                aria-label="Next page"
+                                className="w-7 h-7 rounded-full border border-neutral-300 flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                <ArrowRight2 size={12} />
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
 
             {/* ======================================================== */}
-            {/* VIEW 3: QUESTION DETAIL (OBJECTIVE & THEORY MODES)       */}
+            {/* VIEW 3: QUESTION DETAIL                                  */}
             {/* ======================================================== */}
-            {view === "detail" && (
+            {view === "detail" && currentQuestion && (
                 <div className="w-full flex flex-col gap-6">
-                    {/* Header with Back button and Import Button */}
+                    {/* Header with Back button, Add Question & Import Button */}
                     <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
                             <button
@@ -618,92 +866,191 @@ export default function QuestionPage() {
                                 <span className="w-4 h-4 rounded-full border border-neutral-400 flex items-center justify-center shrink-0">
                                     <ArrowLeft2 size={8} />
                                 </span>
-                                <span>Back to {selectedExam.acronym} Questions</span>
+                                <span>Back to {activeExamLabel} Questions</span>
                             </button>
                             <CustomText
                                 type="headline-sm"
                                 className="font-medium text-neutral-500 text-2xl lg:text-[26px] tracking-tight"
                             >
-                                {selectedExam.acronym} {selectedSubject} Questions
+                                {[
+                                    currentQuestion.examtype?.toUpperCase(),
+                                    currentQuestion.subject,
+                                    currentQuestion.examyear,
+                                ]
+                                    .filter(Boolean)
+                                    .join(" • ") || "Custom Question Detail"}
                             </CustomText>
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={() => setIsImportModalOpen(true)}
-                            className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-6 py-2.5 font-semibold text-sm transition-colors cursor-pointer self-start sm:self-center shadow-xs"
-                        >
-                            Import Questions
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+                            <button
+                                type="button"
+                                onClick={openAddQuestionModal}
+                                className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                            >
+                                <Add size={18} />
+                                <span>Add Question</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setIsImportModalOpen(true)}
+                                className="bg-white hover:bg-neutral-50 text-neutral-500 border border-neutral-300 rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer"
+                            >
+                                Import Questions
+                            </button>
+                        </div>
                     </div>
 
                     {/* Question Content & Question Navigator Grid */}
                     <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-2">
-                        {/* Left Column: Question & Options / Answer */}
+                        {/* Left Column: Question, Options & Solution */}
                         <div className="w-full lg:col-span-8 flex flex-col gap-6">
+                            {/* Metadata Pills */}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {currentQuestion.examtype && (
+                                    <span className="px-2.5 py-1 rounded-lg bg-primary-100 text-primary-400 font-semibold text-xs uppercase">
+                                        {currentQuestion.examtype}
+                                    </span>
+                                )}
+                                {currentQuestion.subject && (
+                                    <span className="px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-500 font-medium text-xs">
+                                        {currentQuestion.subject}
+                                    </span>
+                                )}
+                                {currentQuestion.category && (
+                                    <span className="px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-500 font-medium text-xs">
+                                        {currentQuestion.category}
+                                    </span>
+                                )}
+                                {currentQuestion.section && (
+                                    <span className="px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-500 font-medium text-xs">
+                                        {currentQuestion.section}
+                                    </span>
+                                )}
+                                {currentQuestion.has_passage && (
+                                    <span className="px-2.5 py-1 rounded-lg bg-[#eaeffa] text-primary-400 font-medium text-xs">
+                                        Has Passage
+                                    </span>
+                                )}
+                            </div>
+
                             {/* Question Statement */}
-                            <div className="pt-2">
+                            <div className="pt-1">
                                 <CustomText
                                     type="title-lg"
-                                    className="font-semibold text-neutral-500 text-lg sm:text-xl leading-relaxed"
+                                    className="font-semibold text-neutral-500 text-lg sm:text-xl leading-relaxed whitespace-pre-wrap"
                                 >
-                                    {currentQuestion.statement}
+                                    {currentQuestion.question}
                                 </CustomText>
                             </div>
 
-                            {/* Mode: OBJECTIVE */}
-                            {activeTab === "Objective" && (
-                                <div className="w-full flex flex-col gap-3.5">
-                                    {currentQuestion.options.map((opt) => (
-                                        <div
-                                            key={opt.key}
-                                            className="w-full bg-[#eaeffa] rounded-2xl p-4 flex items-center gap-4 transition-all hover:bg-[#e1e9f8] cursor-pointer"
-                                        >
-                                            <div
-                                                className={cn(
-                                                    "w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0",
-                                                    opt.key === "A"
-                                                        ? "bg-primary-300 text-white"
-                                                        : "bg-primary-100 text-primary-400"
-                                                )}
-                                            >
-                                                {opt.key}
-                                            </div>
-                                            <span className="text-neutral-500 text-xs sm:text-sm font-medium">
-                                                {opt.text}
-                                            </span>
-                                        </div>
-                                    ))}
+                            {/* Optional Question Image */}
+                            {currentQuestion.image && (
+                                <div className="rounded-2xl overflow-hidden border border-neutral-100 bg-white p-3 max-w-md">
+                                    <img
+                                        src={currentQuestion.image}
+                                        alt="Question illustration"
+                                        className="w-full h-auto rounded-xl object-contain"
+                                    />
                                 </div>
                             )}
 
-                            {/* Mode: THEORY */}
-                            {activeTab === "Theory" && (
-                                <div className="w-full border border-neutral-200 bg-[#f9fafb] rounded-2xl p-6 min-h-[220px]">
+                            {/* Options (if present) */}
+                            {(() => {
+                                const optionEntries = getOptionEntries(currentQuestion.option);
+                                const normalizedAnswer = currentQuestion.answer?.trim().toLowerCase();
+
+                                if (optionEntries.length > 0) {
+                                    return (
+                                        <div className="w-full flex flex-col gap-3.5">
+                                            {optionEntries.map((opt) => {
+                                                const isCorrect =
+                                                    normalizedAnswer === opt.key.toLowerCase() ||
+                                                    normalizedAnswer === opt.text.toLowerCase();
+                                                return (
+                                                    <div
+                                                        key={opt.key}
+                                                        className={cn(
+                                                            "w-full rounded-2xl p-4 flex items-center gap-4 border transition-all",
+                                                            isCorrect
+                                                                ? "bg-[#ecfdf5] border-[#10b981]"
+                                                                : "bg-[#eaeffa] border-transparent"
+                                                        )}
+                                                    >
+                                                        <div
+                                                            className={cn(
+                                                                "w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0",
+                                                                isCorrect
+                                                                    ? "bg-[#059669] text-white"
+                                                                    : "bg-primary-100 text-primary-400"
+                                                            )}
+                                                        >
+                                                            {opt.key}
+                                                        </div>
+                                                        <span className="text-neutral-500 text-xs sm:text-sm font-medium">
+                                                            {opt.text}
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    );
+                                }
+
+                                return currentQuestion.answer ? (
+                                    <div className="w-full border border-neutral-200 bg-[#f9fafb] rounded-2xl p-6">
+                                        <CustomText
+                                            type="body-sm"
+                                            className="text-neutral-350 text-xs font-semibold uppercase mb-2"
+                                        >
+                                            Answer
+                                        </CustomText>
+                                        <CustomText
+                                            type="body-md"
+                                            className="text-neutral-500 text-sm leading-relaxed whitespace-pre-wrap"
+                                        >
+                                            {currentQuestion.answer}
+                                        </CustomText>
+                                    </div>
+                                ) : null;
+                            })()}
+
+                            {/* Solution / Explanation */}
+                            {currentQuestion.solution && (
+                                <div className="w-full border border-neutral-200 bg-white rounded-2xl p-6">
+                                    <CustomText
+                                        type="body-sm"
+                                        className="text-neutral-350 text-xs font-semibold uppercase mb-2"
+                                    >
+                                        Solution / Explanation
+                                    </CustomText>
                                     <CustomText
                                         type="body-md"
-                                        className="text-neutral-400 text-sm leading-relaxed"
+                                        className="text-neutral-500 text-sm leading-relaxed whitespace-pre-wrap"
                                     >
-                                        {currentQuestion.theoryAnswer}
+                                        {currentQuestion.solution}
                                     </CustomText>
                                 </div>
                             )}
 
                             {/* "View Next Question" Action Button */}
-                            <div className="w-full flex justify-end pt-4">
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        setCurrentQuestionIndex((prev) =>
-                                            prev + 1 < mockQuestions.length ? prev + 1 : 0
-                                        )
-                                    }
-                                    className="bg-[#059669] hover:bg-[#047857] text-white rounded-xl px-6 py-3 font-semibold text-sm flex items-center gap-2 cursor-pointer transition-colors shadow-xs"
-                                >
-                                    <span>View Next Question</span>
-                                    <ArrowRight2 size={16} />
-                                </button>
-                            </div>
+                            {questions.length > 1 && (
+                                <div className="w-full flex justify-end pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setCurrentQuestionIndex((prev) =>
+                                                prev + 1 < questions.length ? prev + 1 : 0
+                                            )
+                                        }
+                                        className="bg-[#059669] hover:bg-[#047857] text-white rounded-xl px-6 py-3 font-semibold text-sm flex items-center gap-2 cursor-pointer transition-colors shadow-xs"
+                                    >
+                                        <span>View Next Question</span>
+                                        <ArrowRight2 size={16} />
+                                    </button>
+                                </div>
+                            )}
                         </div>
 
                         {/* Right Column: Question Navigator */}
@@ -719,66 +1066,32 @@ export default function QuestionPage() {
                                     type="body-sm"
                                     className="text-neutral-350 text-xs font-normal mt-0.5"
                                 >
-                                    Jump to any question quickly
+                                    Jump to any question on this page ({questions.length})
                                 </CustomText>
-                            </div>
-
-                            {/* Tabs: Objective | Theory */}
-                            <div className="w-full flex items-center gap-6 border-b border-neutral-100 pb-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab("Objective")}
-                                    className={cn(
-                                        "pb-2 font-semibold text-sm transition-colors cursor-pointer relative",
-                                        activeTab === "Objective"
-                                            ? "text-primary-300 border-b-2 border-primary-300"
-                                            : "text-neutral-400 hover:text-neutral-500"
-                                    )}
-                                >
-                                    Objective
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab("Theory")}
-                                    className={cn(
-                                        "pb-2 font-semibold text-sm transition-colors cursor-pointer relative",
-                                        activeTab === "Theory"
-                                            ? "text-primary-300 border-b-2 border-primary-300"
-                                            : "text-neutral-400 hover:text-neutral-500"
-                                    )}
-                                >
-                                    Theory
-                                </button>
                             </div>
 
                             {/* Number Buttons Grid */}
                             <div className="grid grid-cols-5 gap-2.5 pt-1">
-                                {Array.from(
-                                    { length: activeTab === "Objective" ? 20 : 6 },
-                                    (_, i) => {
-                                        const isCurrent = currentQuestionIndex === i;
-                                        return (
-                                            <div key={i} className="relative flex justify-center">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setCurrentQuestionIndex(i)}
-                                                    className={cn(
-                                                        "w-10 h-10 rounded-xl border border-primary-200 flex items-center justify-center font-medium text-xs transition-colors cursor-pointer",
-                                                        isCurrent
-                                                            ? "bg-primary-50 text-primary-300 font-bold border-primary-300"
-                                                            : "bg-white text-primary-300 hover:bg-primary-50"
-                                                    )}
-                                                >
-                                                    {i + 1}
-                                                </button>
-                                                {/* Active Question Dot Indicator */}
-                                                {isCurrent && (
-                                                    <span className="absolute -top-1 -right-0.5 w-2 h-2 rounded-full bg-primary-300 ring-2 ring-white" />
+                                {questions.map((q, i) => {
+                                    const isCurrent = currentQuestionIndex === i;
+                                    const num = (currentPage - 1) * perPage + i + 1;
+                                    return (
+                                        <div key={q.id} className="relative flex justify-center">
+                                            <button
+                                                type="button"
+                                                onClick={() => setCurrentQuestionIndex(i)}
+                                                className={cn(
+                                                    "w-10 h-10 rounded-xl border border-primary-300 font-semibold text-xs flex items-center justify-center transition-all cursor-pointer",
+                                                    isCurrent
+                                                        ? "bg-primary-300 text-white shadow-xs"
+                                                        : "bg-white text-primary-300 hover:bg-primary-100/50"
                                                 )}
-                                            </div>
-                                        );
-                                    }
-                                )}
+                                            >
+                                                {num}
+                                            </button>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     </div>
@@ -786,17 +1099,16 @@ export default function QuestionPage() {
             )}
 
             {/* ======================================================== */}
-            {/* MODAL: ADD NEW EXAM (IMAGE 5)                            */}
+            {/* MODAL: CREATE CUSTOM QUESTION (POST /questions/custom)   */}
             {/* ======================================================== */}
-            {isAddExamOpen && (
+            {isAddQuestionOpen && (
                 <>
                     <div
                         className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
-                        onClick={() => setIsAddExamOpen(false)}
+                        onClick={() => setIsAddQuestionOpen(false)}
                     />
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                        <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
-                            {/* Header */}
+                        <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
                             <div className="w-full flex items-start justify-between">
                                 <div className="flex flex-col">
                                     <span className="text-secondary-350 text-xs font-semibold">
@@ -806,62 +1118,156 @@ export default function QuestionPage() {
                                         type="headline-sm"
                                         className="font-bold text-neutral-500 text-xl mt-1"
                                     >
-                                        Add New Exam
+                                        Add Custom Question
                                     </CustomText>
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => setIsAddExamOpen(false)}
+                                    onClick={() => setIsAddQuestionOpen(false)}
+                                    aria-label="Close modal"
                                     className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors cursor-pointer"
                                 >
                                     <CloseCircle size={18} />
                                 </button>
                             </div>
 
-                            {/* Form */}
-                            <form onSubmit={handleAddExam} className="flex flex-col gap-4">
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-medium text-neutral-500">
-                                        Exam Acronym *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        placeholder="JAMB"
-                                        value={newExamAcronym}
-                                        onChange={(e) => setNewExamAcronym(e.target.value)}
-                                        required
-                                        className="w-full border border-neutral-300 rounded-xl px-4 py-3 text-sm text-neutral-500 placeholder:text-neutral-300 focus:outline-none focus:border-primary-300 transition-colors"
+                            <FormikProvider value={formik}>
+                                <form onSubmit={formik.handleSubmit} className="flex flex-col gap-4">
+                                    {/* Question Statement */}
+                                    <FormikField
+                                        name="question"
+                                        label="Question *"
+                                        as="textarea"
+                                        placeholder="Enter the question statement..."
                                     />
-                                </div>
 
-                                <div className="flex flex-col gap-1.5">
-                                    <label className="text-xs font-medium text-neutral-500">
-                                        Exam Full Name *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        placeholder="Joint Admission and Matriculation Board"
-                                        value={newExamFullName}
-                                        onChange={(e) => setNewExamFullName(e.target.value)}
-                                        required
-                                        className="w-full border border-neutral-300 rounded-xl px-4 py-3 text-sm text-neutral-500 placeholder:text-neutral-300 focus:outline-none focus:border-primary-300 transition-colors"
+                                    {/* Exam Type & Year */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <FormikField
+                                            name="examtype"
+                                            label="Exam Type"
+                                            as="select"
+                                            placeholder="Select exam type"
+                                            options={EXAM_SELECT_OPTIONS}
+                                        />
+                                        <FormikField
+                                            name="examyear"
+                                            label="Exam Year"
+                                            placeholder="e.g. 2025"
+                                        />
+                                    </div>
+
+                                    {/* Subject & Category */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <FormikField
+                                            name="subject"
+                                            label="Subject"
+                                            placeholder="e.g. Mathematics"
+                                        />
+                                        <FormikField
+                                            name="category"
+                                            label="Category"
+                                            placeholder="e.g. Algebra"
+                                        />
+                                    </div>
+
+                                    {/* Section & Image URL */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <FormikField
+                                            name="section"
+                                            label="Section"
+                                            placeholder="e.g. Section A"
+                                        />
+                                        <FormikField
+                                            name="image"
+                                            label="Image URL (Optional)"
+                                            type="url"
+                                            placeholder="https://..."
+                                        />
+                                    </div>
+
+                                    {/* Options A - E */}
+                                    <div className="flex flex-col gap-2">
+                                        <CustomText
+                                            type="body-sm"
+                                            className="text-sm font-medium text-black"
+                                        >
+                                            Options (leave blank for theory questions)
+                                        </CustomText>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <FormikField name="optionA" placeholder="Option A" />
+                                            <FormikField name="optionB" placeholder="Option B" />
+                                            <FormikField name="optionC" placeholder="Option C" />
+                                            <FormikField name="optionD" placeholder="Option D" />
+                                            <FormikField
+                                                name="optionE"
+                                                placeholder="Option E (Optional)"
+                                                className="sm:col-span-2"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    {/* Answer */}
+                                    <FormikField
+                                        name="answer"
+                                        label="Answer"
+                                        placeholder="e.g. a, b, c, d, e or theory answer"
                                     />
-                                </div>
 
-                                <button
-                                    type="submit"
-                                    className="w-full h-12 bg-primary-150 hover:bg-primary-200 text-neutral-500 font-semibold rounded-xl mt-2 transition-colors cursor-pointer"
-                                >
-                                    Add Exam
-                                </button>
-                            </form>
+                                    {/* Solution */}
+                                    <FormikField
+                                        name="solution"
+                                        label="Solution / Explanation (Optional)"
+                                        as="textarea"
+                                        placeholder="Explain how to arrive at the answer..."
+                                    />
+
+                                    {/* Has Passage */}
+                                    <Checkbox
+                                        isSelected={formik.values.has_passage}
+                                        onChange={(selected) =>
+                                            formik.setFieldValue("has_passage", selected)
+                                        }
+                                    >
+                                        <Checkbox.Control>
+                                            <Checkbox.Indicator />
+                                        </Checkbox.Control>
+                                        <Checkbox.Content>
+                                            <CustomText type="body-sm" className="text-neutral-500 text-xs font-medium">
+                                                This question has a passage
+                                            </CustomText>
+                                        </Checkbox.Content>
+                                    </Checkbox>
+
+                                    <div className="flex items-center justify-end gap-3 pt-2">
+                                        <CustomButton
+                                            type="button"
+                                            variant="primary-outline"
+                                            size="sm"
+                                            onPress={() => setIsAddQuestionOpen(false)}
+                                            className="px-5"
+                                        >
+                                            Cancel
+                                        </CustomButton>
+                                        <CustomButton
+                                            type="submit"
+                                            variant="primary"
+                                            size="sm"
+                                            loading={createQuestionMutation.isPending}
+                                            className="px-6"
+                                        >
+                                            Create Question
+                                        </CustomButton>
+                                    </div>
+                                </form>
+                            </FormikProvider>
                         </div>
                     </div>
                 </>
             )}
 
             {/* ======================================================== */}
-            {/* MODAL: IMPORT QUESTIONS                                  */}
+            {/* MODAL: IMPORT QUESTIONS (left as-is for now)             */}
             {/* ======================================================== */}
             {isImportModalOpen && (
                 <>
@@ -880,7 +1286,7 @@ export default function QuestionPage() {
                                         type="headline-sm"
                                         className="font-bold text-neutral-500 text-xl mt-1"
                                     >
-                                        Import Questions ({selectedExam.acronym})
+                                        Import Questions ({activeExamLabel})
                                     </CustomText>
                                 </div>
                                 <button
