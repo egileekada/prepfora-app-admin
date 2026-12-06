@@ -33,8 +33,7 @@ const useWaitList = () => {
     const validationSchema = Yup.object({
         emails: Yup.array()
             .of(Yup.string().email("Please enter a valid email"))
-            .min(1, "Email is required")
-            .required("Email is required"),
+            .default([]),
 
         subject: Yup.string()
             .trim()
@@ -67,7 +66,10 @@ const useWaitList = () => {
         },
         validationSchema: validationSchema,
         onSubmit: (data) => {
-            inviteUser.mutate(data)
+            inviteUser.mutate({
+                ...data,
+                emails: Array.isArray(data.emails) ? data.emails : [],
+            });
         },
     });
 

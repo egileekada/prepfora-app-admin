@@ -27,7 +27,7 @@ export default function WaitListPage() {
                 ? analytics.new_signups.today.toLocaleString()
                 : "50",
         },
-    ], [waitList?.pagination?.total, analytics]);
+    ], [waitList, analytics]);
 
 
     const columns: Column<IWaitlistData>[] = [
@@ -124,16 +124,11 @@ export default function WaitListPage() {
                             <CustomButton
                                 fullWidth
                                 className=" font-semibold "
-                                isDisabled={formik.values.emails.length === 0}
-                                onClick={() => {
-                                    if (!Array.isArray(formik.values.emails) || formik.values.emails.length === 0) {
-                                        const allEmails = waitList?.data?.map((item) => item.email).filter(Boolean) ?? [];
-                                        formik.setFieldValue("emails", allEmails);
-                                    }
-                                    setOpen(true);
-                                }}
+                                onPress={() => setOpen(true)}
                             >
-                                {"Email All"}
+                                {formik.values.emails.length > 0
+                                    ? `Email Selected (${formik.values.emails.length})`
+                                    : "Email All"}
                             </CustomButton>
                         </div>
                     </div>
@@ -154,7 +149,14 @@ export default function WaitListPage() {
                 </div>
                 <ModalLayout open={isOpen} size="md" onOpenChange={setOpen}  >
                     <form onSubmit={formik.handleSubmit} className=" w-full flex flex-col gap-3 " >
-                        <CustomText type="title-lg" >Send an Email</CustomText>
+                        <div className="flex flex-col gap-1">
+                            <CustomText type="title-lg" >Send an Email</CustomText>
+                            <CustomText type="body-sm" className="text-neutral-400">
+                                {formik.values.emails.length > 0
+                                    ? `Sending to ${formik.values.emails.length} selected ${formik.values.emails.length === 1 ? "user" : "users"}`
+                                    : "Sending to all waitlisted users"}
+                            </CustomText>
+                        </div>
                         <FormikField
                             label="Email Subject*"
                             placeholder="Enter subject"
@@ -168,13 +170,20 @@ export default function WaitListPage() {
                         />
                         <div className=" w-full " >
                             <CustomButton
-                                variant="disabled"
+                                variant="primary"
                                 type="submit"
                                 fullWidth
                                 loading={isLoadingInviteUser}
-                                disabled={isLoadingInviteUser || !formik.isValid}
+                                disabled={
+                                    isLoadingInviteUser ||
+                                    !formik.isValid ||
+                                    !formik.values.subject.trim() ||
+                                    !formik.values.message.trim()
+                                }
                             >
-                                Invite
+                                {formik.values.emails.length > 0
+                                    ? `Send to ${formik.values.emails.length} Selected`
+                                    : "Send to All"}
                             </CustomButton>
                         </div>
                     </form>

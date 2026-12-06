@@ -59,3 +59,15 @@ export interface CustomQuestionApiResponse {
     message: string;
     data: CustomQuestion | null;
 }
+
+export interface CsvQuestionUploadData {
+    total_rows: number;
+    inserted_count: number;
+    question_ids?: number[];
+}
+
+export interface CsvQuestionUploadApiResponse {
+    success: boolean;
+    message: string;
+    data: CsvQuestionUploadData | null;
+}

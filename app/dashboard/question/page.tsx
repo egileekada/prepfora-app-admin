@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FormikProvider, useFormik } from "formik";
 import * as Yup from "yup";
 import { Checkbox } from "@heroui/react";
@@ -20,7 +20,11 @@ import {
     FormikField,
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { useCreateCustomQuestion, useGetCustomQuestions } from "@/hooks/useQuestions";
+import {
+    useCreateCustomQuestion,
+    useGetCustomQuestions,
+    useUploadQuestionsCsv,
+} from "@/hooks/useQuestions";
 import {
     CreateCustomQuestionPayload,
     CustomQuestion,
@@ -150,6 +154,12 @@ export default function QuestionPage() {
     const [isAddQuestionOpen, setIsAddQuestionOpen] = useState(false);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
+    // CSV Import state
+    const csvInputRef = useRef<HTMLInputElement | null>(null);
+    const [csvFile, setCsvFile] = useState<File | null>(null);
+    const [csvError, setCsvError] = useState<string | null>(null);
+    const [isDraggingCsv, setIsDraggingCsv] = useState(false);
+
     // Server-side filters for GET /questions/custom
     const [subjectInput, setSubjectInput] = useState("");
     const [debouncedSubject, setDebouncedSubject] = useState("");
@@ -196,6 +206,7 @@ export default function QuestionPage() {
     });
 
     const createQuestionMutation = useCreateCustomQuestion();
+    const uploadCsvMutation = useUploadQuestionsCsv();
 
     const questions = useMemo(
         () => questionsResponse?.questions ?? [],
@@ -315,6 +326,51 @@ export default function QuestionPage() {
         setCurrentPage(1);
     };
 
+    const handleSelectCsvFile = (file: File | null | undefined) => {
+        if (!file) return;
+        const isCsv =
+            file.name.toLowerCase().endsWith(".csv") ||
+            file.type === "text/csv" ||
+            file.type === "application/vnd.ms-excel";
+        if (!isCsv) {
+            setCsvError("Please select a valid .csv file.");
+            setCsvFile(null);
+            return;
+        }
+        setCsvError(null);
+        setCsvFile(file);
+    };
+
+    const handleCloseImportModal = () => {
+        if (uploadCsvMutation.isPending) return;
+        setIsImportModalOpen(false);
+        setCsvFile(null);
+        setCsvError(null);
+        setIsDraggingCsv(false);
+        if (csvInputRef.current) {
+            csvInputRef.current.value = "";
+        }
+    };
+
+    const handleUploadCsv = async () => {
+        if (!csvFile) {
+            setCsvError("Please select a CSV file to upload.");
+            return;
+        }
+        try {
+            await uploadCsvMutation.mutateAsync(csvFile);
+            setIsImportModalOpen(false);
+            setCsvFile(null);
+            setCsvError(null);
+            setIsDraggingCsv(false);
+            if (csvInputRef.current) {
+                csvInputRef.current.value = "";
+            }
+        } catch {
+            // Error toast handled by mutation onError
+        }
+    };
+
     return (
         <section className="w-full flex flex-col gap-8 pb-12">
             {/* ======================================================== */}
@@ -331,14 +387,24 @@ export default function QuestionPage() {
                             Question Library
                         </CustomText>
 
-                        <button
-                            type="button"
-                            onClick={openAddQuestionModal}
-                            className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer self-start sm:self-center shadow-xs flex items-center gap-2"
-                        >
-                            <Add size={18} />
-                            <span>Add Question</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+                            <button
+                                type="button"
+                                onClick={openAddQuestionModal}
+                                className="bg-primary-300 hover:bg-primary-250 text-white rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer shadow-xs flex items-center gap-2"
+                            >
+                                <Add size={18} />
+                                <span>Add Question</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setIsImportModalOpen(true)}
+                                className="bg-white hover:bg-neutral-50 text-neutral-500 border border-neutral-300 rounded-xl px-5 py-2.5 font-semibold text-sm transition-colors cursor-pointer"
+                            >
+                                Import Questions
+                            </button>
+                        </div>
                     </div>
 
                     {/* Summary 4 Stat Cards */}
@@ -1267,13 +1333,13 @@ export default function QuestionPage() {
             )}
 
             {/* ======================================================== */}
-            {/* MODAL: IMPORT QUESTIONS (left as-is for now)             */}
+            {/* MODAL: IMPORT QUESTIONS (POST /questions/upload-csv)     */}
             {/* ======================================================== */}
             {isImportModalOpen && (
                 <>
                     <div
                         className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
-                        onClick={() => setIsImportModalOpen(false)}
+                        onClick={handleCloseImportModal}
                     />
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                         <div className="w-full max-w-lg bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
@@ -1291,38 +1357,111 @@ export default function QuestionPage() {
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => setIsImportModalOpen(false)}
-                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors cursor-pointer"
+                                    onClick={handleCloseImportModal}
+                                    disabled={uploadCsvMutation.isPending}
+                                    aria-label="Close import modal"
+                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors disabled:opacity-40 cursor-pointer"
                                 >
                                     <CloseCircle size={18} />
                                 </button>
                             </div>
 
-                            <div className="border-2 border-dashed border-primary-200 rounded-2xl p-8 flex flex-col items-center justify-center text-center gap-2 bg-[#f8faff]">
+                            <input
+                                ref={csvInputRef}
+                                type="file"
+                                accept=".csv,text/csv"
+                                className="hidden"
+                                onChange={(e) => handleSelectCsvFile(e.target.files?.[0])}
+                            />
+
+                            <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => csvInputRef.current?.click()}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        csvInputRef.current?.click();
+                                    }
+                                }}
+                                onDragOver={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingCsv(true);
+                                }}
+                                onDragLeave={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingCsv(false);
+                                }}
+                                onDrop={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingCsv(false);
+                                    handleSelectCsvFile(e.dataTransfer.files?.[0]);
+                                }}
+                                className={cn(
+                                    "border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center gap-2 transition-colors cursor-pointer",
+                                    isDraggingCsv
+                                        ? "border-primary-300 bg-[#eef3ff]"
+                                        : "border-primary-200 bg-[#f8faff] hover:border-primary-300"
+                                )}
+                            >
                                 <span className="text-3xl">📄</span>
                                 <CustomText type="body-md-bold" className="font-semibold text-neutral-500">
-                                    Drop question CSV or Excel file here
+                                    {csvFile
+                                        ? csvFile.name
+                                        : "Drop question CSV file here or click to browse"}
                                 </CustomText>
                                 <CustomText type="body-sm" className="text-neutral-350 text-xs">
-                                    Supports .csv, .xlsx up to 25MB
+                                    {csvFile
+                                        ? `${(csvFile.size / 1024).toFixed(1)} KB • Ready to upload`
+                                        : "Supports .csv files matching the Question DB structure"}
                                 </CustomText>
+
+                                {csvFile && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setCsvFile(null);
+                                            setCsvError(null);
+                                            if (csvInputRef.current) {
+                                                csvInputRef.current.value = "";
+                                            }
+                                        }}
+                                        className="mt-1 text-xs font-semibold text-error-300 hover:underline cursor-pointer"
+                                    >
+                                        Remove file
+                                    </button>
+                                )}
                             </div>
 
+                            {csvError && (
+                                <CustomText type="body-sm" className="text-red-500 text-xs font-medium">
+                                    {csvError}
+                                </CustomText>
+                            )}
+
                             <div className="flex items-center justify-end gap-3 pt-2">
-                                <button
+                                <CustomButton
                                     type="button"
-                                    onClick={() => setIsImportModalOpen(false)}
-                                    className="px-5 py-2.5 rounded-xl border border-neutral-200 text-neutral-500 text-sm font-medium hover:bg-neutral-50 cursor-pointer"
+                                    variant="primary-outline"
+                                    size="sm"
+                                    disabled={uploadCsvMutation.isPending}
+                                    onPress={handleCloseImportModal}
+                                    className="px-5"
                                 >
                                     Cancel
-                                </button>
-                                <button
+                                </CustomButton>
+                                <CustomButton
                                     type="button"
-                                    onClick={() => setIsImportModalOpen(false)}
-                                    className="px-6 py-2.5 rounded-xl bg-primary-300 text-white text-sm font-semibold hover:bg-primary-250 cursor-pointer"
+                                    variant="primary"
+                                    size="sm"
+                                    loading={uploadCsvMutation.isPending}
+                                    disabled={!csvFile || uploadCsvMutation.isPending}
+                                    onPress={handleUploadCsv}
+                                    className="px-6"
                                 >
                                     Upload & Import
-                                </button>
+                                </CustomButton>
                             </div>
                         </div>
                     </div>

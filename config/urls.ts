@@ -30,6 +30,7 @@ export const URLS = {
     // Questions
     QUESTIONS_CUSTOM: "/questions/custom",
     QUESTIONS_CUSTOM_BY_ID: (id: string | number) => `/questions/custom/${id}`,
+    QUESTIONS_UPLOAD_CSV: "/questions/upload-csv",
 };
 
 

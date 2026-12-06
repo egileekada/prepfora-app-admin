@@ -6,6 +6,7 @@ import { showSuccess } from "@/config/toast";
 import { URLS } from "@/config/urls";
 import {
     CreateCustomQuestionPayload,
+    CsvQuestionUploadApiResponse,
     CustomQuestion,
     CustomQuestionApiResponse,
     CustomQuestionPagination,
@@ -95,6 +96,42 @@ export const useCreateCustomQuestion = () => {
         },
         onSuccess: (data) => {
             showSuccess(data?.message || "Custom question created successfully!");
+            queryClient.invalidateQueries({ queryKey: ["custom-questions"] });
+        },
+    });
+};
+
+export const useUploadQuestionsCsv = () => {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async (file: File) => {
+            const formData = new FormData();
+            formData.append("file", file);
+
+            const response = await httpService.post<CsvQuestionUploadApiResponse>(
+                URLS.QUESTIONS_UPLOAD_CSV,
+                formData,
+                {
+                    headers: {
+                        "Content-Type": "multipart/form-data",
+                    },
+                    timeout: 60_000,
+                }
+            );
+            return response.data;
+        },
+        onError: (error: AxiosError) => {
+            handleApiError(error as AxiosError<{ message?: string; detail?: string }>);
+        },
+        onSuccess: (res) => {
+            const inserted = res?.data?.inserted_count;
+            const total = res?.data?.total_rows;
+            const summary =
+                inserted !== undefined && total !== undefined
+                    ? `Imported ${inserted} of ${total} questions successfully!`
+                    : res?.message || "Questions imported successfully!";
+            showSuccess(summary);
             queryClient.invalidateQueries({ queryKey: ["custom-questions"] });
         },
     });
