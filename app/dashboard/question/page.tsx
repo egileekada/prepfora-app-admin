@@ -10,8 +10,11 @@ import {
     ArrowLeft2,
     ArrowRight2,
     CloseCircle,
-    More,
+    DocumentDownload,
+    Edit2,
+    Eye,
     SearchNormal1,
+    Trash,
 } from "iconsax-reactjs";
 import {
     CustomButton,
@@ -22,7 +25,10 @@ import {
 import { cn } from "@/lib/utils";
 import {
     useCreateCustomQuestion,
+    useDeleteCustomQuestion,
     useGetCustomQuestions,
+    useGetSubjects,
+    useUpdateCustomQuestion,
     useUploadQuestionsCsv,
 } from "@/hooks/useQuestions";
 import {
@@ -67,6 +73,46 @@ const EXAM_SELECT_OPTIONS = EXAMS.map((exam) => ({
     label: exam.acronym,
     value: exam.id,
 }));
+
+const CURRENT_YEAR = new Date().getFullYear();
+const EXAM_YEAR_OPTIONS = Array.from(
+    { length: CURRENT_YEAR - 1900 + 1 },
+    (_, i) => {
+        const year = String(CURRENT_YEAR - i);
+        return { label: year, value: year };
+    }
+);
+
+const PREPFORA_CSV_FIELDS = [
+    "subject",
+    "question",
+    "option",
+    "section",
+    "image",
+    "answer",
+    "solution",
+    "examtype",
+    "examyear",
+    "has_passage",
+    "category",
+] as const;
+
+const SAMPLE_CSV_CONTENT = [
+    PREPFORA_CSV_FIELDS.join(","),
+    [
+        "mathematics",
+        '"What is the value of 2 + 2?"',
+        '"{""a"":""3"",""b"":""4"",""c"":""5"",""d"":""6""}"',
+        "Section A",
+        "",
+        "b",
+        '"Adding 2 and 2 equals 4."',
+        "utme",
+        "2025",
+        "false",
+        "Arithmetic",
+    ].join(","),
+].join("\n");
 
 const createQuestionValidationSchema = Yup.object({
     question: Yup.string().trim().required("Question is required"),
@@ -152,6 +198,8 @@ export default function QuestionPage() {
 
     // Modals
     const [isAddQuestionOpen, setIsAddQuestionOpen] = useState(false);
+    const [editingQuestion, setEditingQuestion] = useState<CustomQuestion | null>(null);
+    const [deletingQuestion, setDeletingQuestion] = useState<CustomQuestion | null>(null);
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
     // CSV Import state
@@ -206,7 +254,13 @@ export default function QuestionPage() {
     });
 
     const createQuestionMutation = useCreateCustomQuestion();
+    const updateQuestionMutation = useUpdateCustomQuestion();
+    const deleteQuestionMutation = useDeleteCustomQuestion();
     const uploadCsvMutation = useUploadQuestionsCsv();
+    const { data: subjects = [], isLoading: isLoadingSubjects } = useGetSubjects();
+
+    const isSavingQuestion =
+        createQuestionMutation.isPending || updateQuestionMutation.isPending;
 
     const questions = useMemo(
         () => questionsResponse?.questions ?? [],
@@ -283,8 +337,16 @@ export default function QuestionPage() {
             };
 
             try {
-                await createQuestionMutation.mutateAsync(payload);
+                if (editingQuestion) {
+                    await updateQuestionMutation.mutateAsync({
+                        id: editingQuestion.id,
+                        payload,
+                    });
+                } else {
+                    await createQuestionMutation.mutateAsync(payload);
+                }
                 helpers.resetForm({ values: initialFormState });
+                setEditingQuestion(null);
                 setIsAddQuestionOpen(false);
             } catch {
                 // Error toast handled by mutation onError
@@ -292,7 +354,27 @@ export default function QuestionPage() {
         },
     });
 
+    const subjectSelectOptions = useMemo(() => {
+        const mapped = subjects.map((subj) => ({
+            label: subj.displayName || subj.name,
+            value: subj.name,
+        }));
+        const currentVal = formik.values.subject.trim();
+        if (
+            currentVal &&
+            !mapped.some(
+                (opt) =>
+                    opt.value.toLowerCase() === currentVal.toLowerCase() ||
+                    opt.label.toLowerCase() === currentVal.toLowerCase()
+            )
+        ) {
+            mapped.unshift({ label: currentVal, value: currentVal });
+        }
+        return mapped;
+    }, [subjects, formik.values.subject]);
+
     const openAddQuestionModal = () => {
+        setEditingQuestion(null);
         formik.resetForm({
             values: {
                 ...initialFormState,
@@ -302,6 +384,68 @@ export default function QuestionPage() {
             },
         });
         setIsAddQuestionOpen(true);
+    };
+
+    const openEditQuestionModal = (questionItem: CustomQuestion) => {
+        const opt = questionItem.option ?? {};
+        const normalizedExam = EXAMS.some((e) => e.id === questionItem.examtype)
+            ? (questionItem.examtype as CustomQuestionExamType)
+            : "";
+
+        setEditingQuestion(questionItem);
+        formik.resetForm({
+            values: {
+                question: questionItem.question ?? "",
+                examtype: normalizedExam,
+                examyear: questionItem.examyear ?? "",
+                subject: questionItem.subject ?? "",
+                category: questionItem.category ?? "",
+                section: questionItem.section ?? "",
+                optionA: (opt.a ?? opt.A ?? "") as string,
+                optionB: (opt.b ?? opt.B ?? "") as string,
+                optionC: (opt.c ?? opt.C ?? "") as string,
+                optionD: (opt.d ?? opt.D ?? "") as string,
+                optionE: (opt.e ?? opt.E ?? "") as string,
+                answer: questionItem.answer ?? "",
+                solution: questionItem.solution ?? "",
+                image: questionItem.image ?? "",
+                has_passage: Boolean(questionItem.has_passage),
+            },
+        });
+        setIsAddQuestionOpen(true);
+    };
+
+    const handleCloseQuestionModal = () => {
+        if (isSavingQuestion) return;
+        setIsAddQuestionOpen(false);
+        setEditingQuestion(null);
+    };
+
+    const handleConfirmDeleteQuestion = async () => {
+        if (!deletingQuestion) return;
+        const deletedId = deletingQuestion.id;
+        try {
+            await deleteQuestionMutation.mutateAsync(deletedId);
+            setDeletingQuestion(null);
+            if (view === "detail" && currentQuestion?.id === deletedId) {
+                setView("list");
+                setCurrentQuestionIndex(0);
+            }
+        } catch {
+            // Error toast handled by mutation onError
+        }
+    };
+
+    const handleDownloadSampleCsv = () => {
+        const blob = new Blob([SAMPLE_CSV_CONTENT], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "prepfora-questions-template.csv";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
     };
 
     const handleSelectExamCard = (examType: string) => {
@@ -691,14 +835,14 @@ export default function QuestionPage() {
                                 categoryInput ||
                                 selectedExamType ||
                                 pageSize !== DEFAULT_PAGE_SIZE) && (
-                                <button
-                                    type="button"
-                                    onClick={handleClearFilters}
-                                    className="text-primary-300 font-semibold text-xs sm:text-sm hover:underline cursor-pointer ml-1"
-                                >
-                                    Clear Filters
-                                </button>
-                            )}
+                                    <button
+                                        type="button"
+                                        onClick={handleClearFilters}
+                                        className="text-primary-300 font-semibold text-xs sm:text-sm hover:underline cursor-pointer ml-1"
+                                    >
+                                        Clear Filters
+                                    </button>
+                                )}
                         </div>
                     </div>
 
@@ -816,18 +960,37 @@ export default function QuestionPage() {
                                                     </td>
                                                     <td
                                                         className="px-6 py-4 whitespace-nowrap text-center"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            handleSelectQuestionRow(index);
-                                                        }}
+                                                        onClick={(e) => e.stopPropagation()}
                                                     >
-                                                        <button
-                                                            type="button"
-                                                            aria-label={`View question ${rowNumber}`}
-                                                            className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-neutral-500 hover:border-neutral-400 transition-colors cursor-pointer"
-                                                        >
-                                                            <More size={16} />
-                                                        </button>
+                                                        <div className="inline-flex items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                title="View details"
+                                                                aria-label={`View question ${rowNumber}`}
+                                                                onClick={() => handleSelectQuestionRow(index)}
+                                                                className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-primary-300 hover:border-primary-300 transition-colors cursor-pointer"
+                                                            >
+                                                                <Eye size={15} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                title="Edit question"
+                                                                aria-label={`Edit question ${rowNumber}`}
+                                                                onClick={() => openEditQuestionModal(item)}
+                                                                className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-primary-300 hover:border-primary-300 transition-colors cursor-pointer"
+                                                            >
+                                                                <Edit2 size={15} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                title="Delete question"
+                                                                aria-label={`Delete question ${rowNumber}`}
+                                                                onClick={() => setDeletingQuestion(item)}
+                                                                className="w-8 h-8 rounded-full border border-neutral-300 inline-flex items-center justify-center text-neutral-400 hover:text-red-600 hover:border-red-300 transition-colors cursor-pointer"
+                                                            >
+                                                                <Trash size={15} />
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                 </tr>
                                             );
@@ -949,6 +1112,24 @@ export default function QuestionPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+                            <button
+                                type="button"
+                                onClick={() => openEditQuestionModal(currentQuestion)}
+                                className="bg-white hover:bg-neutral-50 text-neutral-500 border border-neutral-300 rounded-xl px-4 py-2.5 font-semibold text-sm transition-colors cursor-pointer flex items-center gap-1.5"
+                            >
+                                <Edit2 size={16} />
+                                <span>Edit</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setDeletingQuestion(currentQuestion)}
+                                className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl px-4 py-2.5 font-semibold text-sm transition-colors cursor-pointer flex items-center gap-1.5"
+                            >
+                                <Trash size={16} />
+                                <span>Delete</span>
+                            </button>
+
                             <button
                                 type="button"
                                 onClick={openAddQuestionModal}
@@ -1165,13 +1346,13 @@ export default function QuestionPage() {
             )}
 
             {/* ======================================================== */}
-            {/* MODAL: CREATE CUSTOM QUESTION (POST /questions/custom)   */}
+            {/* MODAL: CREATE / EDIT CUSTOM QUESTION                     */}
             {/* ======================================================== */}
             {isAddQuestionOpen && (
                 <>
                     <div
                         className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
-                        onClick={() => setIsAddQuestionOpen(false)}
+                        onClick={handleCloseQuestionModal}
                     />
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                         <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
@@ -1184,14 +1365,17 @@ export default function QuestionPage() {
                                         type="headline-sm"
                                         className="font-bold text-neutral-500 text-xl mt-1"
                                     >
-                                        Add Custom Question
+                                        {editingQuestion
+                                            ? "Edit Custom Question"
+                                            : "Add Custom Question"}
                                     </CustomText>
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => setIsAddQuestionOpen(false)}
+                                    onClick={handleCloseQuestionModal}
+                                    disabled={isSavingQuestion}
                                     aria-label="Close modal"
-                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors disabled:opacity-40 cursor-pointer"
                                 >
                                     <CloseCircle size={18} />
                                 </button>
@@ -1219,16 +1403,26 @@ export default function QuestionPage() {
                                         <FormikField
                                             name="examyear"
                                             label="Exam Year"
-                                            placeholder="e.g. 2025"
+                                            as="select"
+                                            placeholder="Select exam year"
+                                            options={EXAM_YEAR_OPTIONS}
+                                            selectPopoverClassName="max-h-60 overflow-y-auto"
                                         />
                                     </div>
 
-                                    {/* Subject & Category */}
+                                    {/* Subject (from GET /subjects) & Category */}
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <FormikField
                                             name="subject"
                                             label="Subject"
-                                            placeholder="e.g. Mathematics"
+                                            as="select"
+                                            placeholder={
+                                                isLoadingSubjects
+                                                    ? "Loading subjects..."
+                                                    : "Select subject"
+                                            }
+                                            options={subjectSelectOptions}
+                                            loading={isLoadingSubjects}
                                         />
                                         <FormikField
                                             name="category"
@@ -1310,7 +1504,8 @@ export default function QuestionPage() {
                                             type="button"
                                             variant="primary-outline"
                                             size="sm"
-                                            onPress={() => setIsAddQuestionOpen(false)}
+                                            disabled={isSavingQuestion}
+                                            onPress={handleCloseQuestionModal}
                                             className="px-5"
                                         >
                                             Cancel
@@ -1319,14 +1514,92 @@ export default function QuestionPage() {
                                             type="submit"
                                             variant="primary"
                                             size="sm"
-                                            loading={createQuestionMutation.isPending}
+                                            loading={isSavingQuestion}
                                             className="px-6"
                                         >
-                                            Create Question
+                                            {editingQuestion ? "Save Changes" : "Create Question"}
                                         </CustomButton>
                                     </div>
                                 </form>
                             </FormikProvider>
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {/* ======================================================== */}
+            {/* MODAL: DELETE QUESTION CONFIRMATION                      */}
+            {/* ======================================================== */}
+            {deletingQuestion && (
+                <>
+                    <div
+                        className="fixed inset-0 bg-neutral-500/25 backdrop-blur-[2px] z-40 transition-opacity"
+                        onClick={() => {
+                            if (!deleteQuestionMutation.isPending) setDeletingQuestion(null);
+                        }}
+                    />
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                        <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
+                            <div className="w-full flex items-start justify-between">
+                                <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center">
+                                    <Trash size={22} />
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={deleteQuestionMutation.isPending}
+                                    onClick={() => setDeletingQuestion(null)}
+                                    aria-label="Close delete modal"
+                                    className="w-7 h-7 rounded-full border border-neutral-200 flex items-center justify-center text-neutral-400 hover:text-neutral-500 transition-colors disabled:opacity-40 cursor-pointer"
+                                >
+                                    <CloseCircle size={18} />
+                                </button>
+                            </div>
+
+                            <div className="flex flex-col gap-2">
+                                <CustomText
+                                    type="headline-sm"
+                                    className="font-bold text-neutral-500 text-xl"
+                                >
+                                    Delete Question
+                                </CustomText>
+                                <CustomText
+                                    type="body-sm"
+                                    className="text-neutral-400 text-sm leading-relaxed"
+                                >
+                                    Are you sure you want to delete this custom question? This action cannot be undone.
+                                </CustomText>
+                                <div className="mt-1 rounded-xl bg-neutral-50 border border-neutral-100 p-3">
+                                    <CustomText
+                                        type="body-sm"
+                                        className="text-neutral-500 text-xs line-clamp-3"
+                                    >
+                                        {deletingQuestion.question}
+                                    </CustomText>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-1">
+                                <CustomButton
+                                    type="button"
+                                    variant="primary-outline"
+                                    size="sm"
+                                    disabled={deleteQuestionMutation.isPending}
+                                    onPress={() => setDeletingQuestion(null)}
+                                    className="px-5"
+                                >
+                                    Cancel
+                                </CustomButton>
+                                <CustomButton
+                                    type="button"
+                                    variant="error"
+                                    size="sm"
+                                    loading={deleteQuestionMutation.isPending}
+                                    onPress={handleConfirmDeleteQuestion}
+                                    className="px-6"
+                                >
+                                    Delete Question
+                                </CustomButton>
+                            </div>
                         </div>
                     </div>
                 </>
@@ -1342,7 +1615,7 @@ export default function QuestionPage() {
                         onClick={handleCloseImportModal}
                     />
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                        <div className="w-full max-w-lg bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
                             <div className="w-full flex items-start justify-between">
                                 <div className="flex flex-col">
                                     <span className="text-secondary-350 text-xs font-semibold">
@@ -1364,6 +1637,72 @@ export default function QuestionPage() {
                                 >
                                     <CloseCircle size={18} />
                                 </button>
+                            </div>
+
+                            {/* Prepfora CSV Format Guide */}
+                            <div className="rounded-2xl border border-neutral-150 bg-[#fafbfe] p-4 flex flex-col gap-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <CustomText
+                                        type="body-md-bold"
+                                        className="font-semibold text-neutral-500 text-xs sm:text-sm"
+                                    >
+                                        Prepfora CSV Format Guide
+                                    </CustomText>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadSampleCsv}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-300 hover:underline cursor-pointer"
+                                    >
+                                        <DocumentDownload size={15} />
+                                        <span>Download Sample CSV</span>
+                                    </button>
+                                </div>
+
+                                <CustomText type="body-sm" className="text-neutral-400 text-xs">
+                                    Include a header row using the following Prepfora CSV columns:
+                                </CustomText>
+
+                                <div className="flex flex-wrap gap-1.5">
+                                    {PREPFORA_CSV_FIELDS.map((field) => (
+                                        <code
+                                            key={field}
+                                            className={cn(
+                                                "px-2 py-0.5 rounded-md text-[11px] font-mono border",
+                                                field === "question"
+                                                    ? "bg-primary-100 text-primary-400 border-primary-200 font-semibold"
+                                                    : "bg-white text-neutral-500 border-neutral-200"
+                                            )}
+                                        >
+                                            {field}
+                                            {field === "question" ? "*" : ""}
+                                        </code>
+                                    ))}
+                                </div>
+
+                                <ul className="text-[11px] text-neutral-400 space-y-1 list-disc pl-4">
+                                    <li>
+                                        <strong className="text-neutral-500">question</strong> is required for every row.
+                                    </li>
+                                    <li>
+                                        <strong className="text-neutral-500">option</strong> should be a JSON object (e.g.{" "}
+                                        <code className="text-[10px] bg-white px-1 py-0.5 rounded border border-neutral-200">
+                                            {`{"a":"3","b":"4","c":"5","d":"6"}`}
+                                        </code>
+                                        ) or empty for theory questions.
+                                    </li>
+                                    <li>
+                                        <strong className="text-neutral-500">examtype</strong> accepts{" "}
+                                        <code className="text-[10px]">waec</code>,{" "}
+                                        <code className="text-[10px]">utme</code>,{" "}
+                                        <code className="text-[10px]">neco</code>, or{" "}
+                                        <code className="text-[10px]">post-utme</code>.
+                                    </li>
+                                    <li>
+                                        <strong className="text-neutral-500">has_passage</strong> accepts{" "}
+                                        <code className="text-[10px]">true</code> or{" "}
+                                        <code className="text-[10px]">false</code>.
+                                    </li>
+                                </ul>
                             </div>
 
                             <input

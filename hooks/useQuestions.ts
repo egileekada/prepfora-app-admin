@@ -11,6 +11,9 @@ import {
     CustomQuestionApiResponse,
     CustomQuestionPagination,
     CustomQuestionsListApiResponse,
+    SubjectItem,
+    SubjectsListApiResponse,
+    UpdateCustomQuestionPayload,
 } from "@/types/question";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
@@ -132,6 +135,72 @@ export const useUploadQuestionsCsv = () => {
                     ? `Imported ${inserted} of ${total} questions successfully!`
                     : res?.message || "Questions imported successfully!";
             showSuccess(summary);
+            queryClient.invalidateQueries({ queryKey: ["custom-questions"] });
+        },
+    });
+};
+
+export const useGetSubjects = () => {
+    return useQuery<SubjectItem[]>({
+        queryKey: ["subjects-all"],
+        queryFn: async () => {
+            const response = await httpService.get<SubjectsListApiResponse>(URLS.SUBJECTS);
+            const raw = response.data;
+            if (Array.isArray(raw?.data?.subjects)) {
+                return raw.data.subjects;
+            }
+            if (Array.isArray(raw?.data)) {
+                return raw.data as unknown as SubjectItem[];
+            }
+            return [];
+        },
+        staleTime: 5 * 60 * 1000,
+        refetchOnWindowFocus: false,
+    });
+};
+
+export const useUpdateCustomQuestion = () => {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async ({
+            id,
+            payload,
+        }: {
+            id: number;
+            payload: UpdateCustomQuestionPayload;
+        }) => {
+            const response = await httpService.put<CustomQuestionApiResponse>(
+                URLS.QUESTIONS_CUSTOM_BY_ID(id),
+                payload
+            );
+            return response.data;
+        },
+        onError: (error: AxiosError) => {
+            handleApiError(error as AxiosError<{ message?: string; detail?: string }>);
+        },
+        onSuccess: (data) => {
+            showSuccess(data?.message || "Custom question updated successfully!");
+            queryClient.invalidateQueries({ queryKey: ["custom-questions"] });
+        },
+    });
+};
+
+export const useDeleteCustomQuestion = () => {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async (id: number) => {
+            const response = await httpService.delete<CustomQuestionApiResponse>(
+                URLS.QUESTIONS_CUSTOM_BY_ID(id)
+            );
+            return response.data;
+        },
+        onError: (error: AxiosError) => {
+            handleApiError(error as AxiosError<{ message?: string; detail?: string }>);
+        },
+        onSuccess: (data) => {
+            showSuccess(data?.message || "Custom question deleted successfully!");
             queryClient.invalidateQueries({ queryKey: ["custom-questions"] });
         },
     });

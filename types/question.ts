@@ -71,3 +71,23 @@ export interface CsvQuestionUploadApiResponse {
     message: string;
     data: CsvQuestionUploadData | null;
 }
+
+export type UpdateCustomQuestionPayload = Partial<CreateCustomQuestionPayload>;
+
+export interface SubjectItem {
+    name: string;
+    displayName: string;
+    code: string;
+    category: string;
+    aliases?: string[];
+    questionCount?: number;
+    examTypes?: string[];
+}
+
+export interface SubjectsListApiResponse {
+    success: boolean;
+    message: string;
+    data: {
+        subjects: SubjectItem[];
+    } | null;
+}
